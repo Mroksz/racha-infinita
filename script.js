@@ -118,9 +118,7 @@ function applyMode() {
   const saved = store.get("mode", null); // "pc" | "mobile" | null = automático
   S.pc = saved ? saved === "pc" : pcQuery.matches;
   document.body.classList.toggle("pc", S.pc);
-  $("modeBtn").innerHTML = S.pc
-    ? '<svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/></svg>'
-    : '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M9 21h6v-2H9z"/></svg>';
+  $("modeBtn").textContent = S.pc ? "📱" : "🖥️";
   $("modeBtn").title = S.pc ? "Cambiar a modo móvil" : "Cambiar a modo PC";
 }
 
@@ -142,22 +140,17 @@ function animateScore() {
 function hud() {
   if (!S.playing) { shownScore = S.score; $("score").textContent = S.score; }
   $("coins").textContent = S.coins;
-  $("hearts").innerHTML = Array.from({length:3},(_,i)=>`<span class="heart${i<S.lives?" on":""}">♥</span>`).join("");
+  $("hearts").textContent = "❤️".repeat(Math.max(0, S.lives)) + "🖤".repeat(Math.max(0, 3 - S.lives));
   $("level").textContent = S.level;
   $("streak").textContent = S.streak;
   $("best").textContent = Math.max(S.best, S.score);
   $("xpFill").style.width = (S.xp % 5) * 20 + "%";
-  $("comboLabel").textContent = "Combo ×" + combo();
-  $("comboLabel").dataset.fire = combo();
-  document.body.dataset.combo = combo();
+  $("comboLabel").textContent = "Combo x" + combo();
   $("roundLabel").textContent = "Reto " + S.round;
   $("likes").textContent = (S.likes % 10) + "/10";
-  $("soundBtn").innerHTML = S.sound
-    ? '<svg class="ic" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a3.5 3.5 0 0 0-2-3.2v6.4a3.5 3.5 0 0 0 2-3.2z"/></svg>'
-    : '<svg class="ic" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3l3-3-1.4-1.4-3 3-3-3L10.8 9l3 3-3 3 1.4 1.4 3-3 3 3 1.4-1.4z"/></svg>';
-  $("soundBtn").classList.toggle("off", !S.sound);
+  $("soundBtn").textContent = S.sound ? "🔊" : "🔇";
   $("shieldBtn").classList.toggle("armed", S.shield);
-  $("shieldLabel").textContent = S.shield ? "¡Activo!" : "Escudo · 30";
+  $("shieldLabel").textContent = S.shield ? "¡Activo!" : "Escudo 30🪙";
   $("diffLabel").textContent = "⚡ " + baseTime().toFixed(1) + "s";
   const canUse = S.playing && !S.paused && !S.locked;
   $("likeBtn").disabled = !(S.playing && !S.paused);
@@ -1009,14 +1002,14 @@ function startGame() {
   S.games++; progressSet("games", S.games); progressSet("lastPlayed", Date.now()); syncLeaderboard();
   shownScore = 0; unlockAudio(); sfx.good();
   $("overlay").classList.add("hidden");
-  $("pauseBtn").innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
+  $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   hud(); toast("🔥 ¡Mantén la racha!");
   nextRound();
 }
 function gameOver() {
   S.playing = false; S.paused = false;
   $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
-  $("pauseBtn").innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+  $("pauseBtn").textContent = "⏸️";
   cleanup(); cancelAnimationFrame(S.raf);
   const isRecord = S.score > S.bestAtStart && S.score > 0; // S.best ya sube en vivo
   S.best = Math.max(S.best, S.score);
@@ -1086,9 +1079,7 @@ $("soundBtn").addEventListener("click", () => {
 function setPaused(paused) {
   if (!S.playing || S.paused === paused) return;
   S.paused = paused;
-  $("pauseBtn").innerHTML = S.paused
-    ? '<svg class="ic" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>'
-    : '<svg class="ic" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+  $("pauseBtn").textContent = S.paused ? "▶️" : "⏸️";
   $("pauseOverlay").classList.toggle("hidden", !S.paused);
   document.body.classList.toggle("paused", S.paused);
   if (S.paused) { S.pauseLeft = Math.max(0, S.deadline - performance.now()); cancelAnimationFrame(S.raf); }
@@ -1283,17 +1274,10 @@ async function renderLeaderboard() {
       leaderboardCache.sort((a, b) => (Number(b.best) || 0) - (Number(a.best) || 0));
       leaderboardCache = leaderboardCache.slice(0, 10);
     }
-    const rowHtml = (r, i) =>
-      `<li class="top-row rank-${i + 1}" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
-      `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`;
-    const podium = leaderboardCache.slice(0, 3).map((r, i) =>
-      `<div class="podium-slot podium-${i + 1} top-row" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas">` +
-      `<span class="podium-medal">${i + 1}</span>` +
-      (r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`) +
-      `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b><span class="podium-base">${i + 1}</span></div>`).join("");
     box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
-      ? `<div class="podium">${podium}</div>` +
-        (leaderboardCache.length > 3 ? "<ol class=\"top-list\">" + leaderboardCache.slice(3).map((r, j) => rowHtml(r, j + 3)).join("") + "</ol>" : "")
+      ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
+          `<li class="top-row" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+          `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
     box.querySelectorAll(".top-row").forEach((row) => row.addEventListener("click", () => showPlayer(leaderboardCache[Number(row.dataset.i)])));
   } catch {

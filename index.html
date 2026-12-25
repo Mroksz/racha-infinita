@@ -8,38 +8,35 @@
   <meta property="og:image" content="https://racha.soymr.fun/cover.webp" />
   <link rel="icon" type="image/webp" href="cover.webp" />
 <meta name="description" content="Racha Infinita: juego web de retos cortos en feed infinito. Desliza, toca, memoriza y mantén tu racha. Proyecto de SoyMr.">
-<meta name="theme-color" content="#111110">
+<meta name="theme-color" content="#0b0b12">
 <meta property="og:title" content="Racha Infinita">
 <meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261225-8">
+<link rel="stylesheet" href="styles.css?v=20261225-9">
 </head>
 <body>
 <div class="phone" id="phone">
   <header class="hud">
-    <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2c1 4-3 5.5-3 9a3 3 0 0 0 6 0c0-1.2-.5-2-1-3 2.3 1.3 4 3.7 4 6.5A6 6 0 0 1 6 14.5C6 9 11 6.5 12 2z"/></svg></span><div><strong>Racha<br>Infinita</strong></div></div>
+    <div class="brand"><span class="logo">🔥</span><div><strong>RACHA<br>INFINITA</strong></div></div>
     <div class="hud-stats">
-      <span class="pill pill-score" title="Puntos"><svg class="ic ic-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z"/></svg><b id="score">0</b></span>
-      <span class="pill pill-coins" title="Monedas"><svg class="ic ic-coin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5" class="ic-coin-in"/></svg><b id="coins">0</b></span>
-      <span class="pill hearts" id="hearts" title="Vidas" aria-label="Vidas"></span>
+      <span class="pill" title="Puntos">⭐ <b id="score">0</b></span>
+      <span class="pill" title="Monedas">🪙 <b id="coins">0</b></span>
+      <span class="pill hearts" id="hearts" title="Vidas">❤️❤️❤️</span>
     </div>
     <div class="hud-btns">
-      <button id="modeBtn" class="icon-btn" aria-label="Cambiar modo PC / móvil" title="Modo PC / móvil" aria-hidden="true"></button>
-      <button id="soundBtn" class="icon-btn" aria-label="Sonido"></button>
-      <button id="pauseBtn" class="icon-btn" aria-label="Pausar"></button>
+      <button id="modeBtn" class="icon-btn" aria-label="Cambiar modo PC / móvil" title="Modo PC / móvil">🖥️</button>
+      <button id="soundBtn" class="icon-btn" aria-label="Sonido">🔊</button>
+      <button id="pauseBtn" class="icon-btn" aria-label="Pausar">⏸️</button>
     </div>
   </header>
 
   <div class="levelbar">
     <span>Nv. <b id="level">1</b></span>
     <div class="xp"><div id="xpFill"></div></div>
-    <span class="streak">Racha <b id="streak">0</b></span>
+    <span class="streak">🔥 <b id="streak">0</b></span>
     <span class="best">Récord <b id="best">0</b></span>
-    <span class="diff" id="diffLabel" title="Tiempo base por reto">7.2s</span>
+    <span class="diff" id="diffLabel" title="Tiempo base por reto">⚡ 7.2s</span>
   </div>
   <div class="timerbar"><div id="timerFill"></div></div>
 
@@ -52,56 +49,50 @@
       <div class="feedback" id="feedback"></div>
     </section>
     <aside class="side-actions">
-      <button id="likeBtn" class="side-btn" aria-label="Apoyo: cada 10 corazones ganas monedas y tiempo"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.7C6.4 17 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.4 1 4.4 2.5C13 6 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7.1-9 10.8z"/></svg></span><small>Apoyo <b id="likes">0/10</b></small></button>
-      <button id="hintBtn" class="side-btn" aria-label="Pista: elimina una opción incorrecta, cuesta 10 monedas"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6v2H9zM12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></span><small>Pista · 10</small></button>
-      <button id="shieldBtn" class="side-btn" aria-label="Escudo: te salva de un error, cuesta 30 monedas"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5z"/></svg></span><small id="shieldLabel">Escudo · 30</small></button>
-      <button id="timeBtn" class="side-btn" aria-label="Más tiempo: suma 3 segundos, cuesta 20 monedas"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5h-2v6l5 3 1-1.7-4-2.3z"/></svg></span><small>+3s · 20</small></button>
-      <button id="skipBtn" class="side-btn" aria-label="Saltar reto sin perder vida, cuesta 15 monedas"><span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l8 7-8 7zM14 5h3v14h-3z"/></svg></span><small>Saltar · 15</small></button>
+      <button id="likeBtn" class="side-btn" aria-label="Apoyo: cada 10 corazones ganas monedas y tiempo"><span>❤️</span><small>Apoyo <b id="likes">0/10</b></small></button>
+      <button id="hintBtn" class="side-btn" aria-label="Pista: elimina una opción incorrecta, cuesta 10 monedas"><span>💡</span><small>Pista 10🪙</small></button>
+      <button id="shieldBtn" class="side-btn" aria-label="Escudo: te salva de un error, cuesta 30 monedas"><span>🛡️</span><small id="shieldLabel">Escudo 30🪙</small></button>
+      <button id="timeBtn" class="side-btn" aria-label="Más tiempo: suma 3 segundos, cuesta 20 monedas"><span>⏳</span><small>+3s · 20🪙</small></button>
+      <button id="skipBtn" class="side-btn" aria-label="Saltar reto sin perder vida, cuesta 15 monedas"><span>⏭️</span><small>Saltar 15🪙</small></button>
     </aside>
     <div class="pause-overlay hidden" id="pauseOverlay" role="dialog" aria-label="Juego en pausa">
-      <div class="pause-box"><div class="pause-icon" aria-hidden="true"><span></span><span></span></div><strong>Pausa</strong><span>El juego está bloqueado</span>
-      <button id="resumeBtn" class="action-btn" type="button">Seguir jugando</button></div>
+      <div class="pause-box"><div class="pause-icon">⏸️</div><strong>Pausa</strong><span>El juego está bloqueado</span>
+      <button id="resumeBtn" class="action-btn" type="button">▶️ Seguir jugando</button></div>
     </div>
     <div class="toast" id="toast"></div>
     <div class="burst" id="burst"></div>
   </main>
 
   <aside class="pc-help" id="pcHelp" aria-label="Controles de PC">
-    <strong>Controles PC</strong>
+    <strong>🖱️⌨️ Controles PC</strong>
     <span><kbd>Espacio</kbd>/<kbd>Enter</kbd> empezar</span>
     <span><kbd>P</kbd> pausa</span>
     <span><kbd>1</kbd>–<kbd>4</kbd> opciones</span>
     <span><kbd>W A S D</kbd> / flechas dirección y secuencias</span>
-    <span>Clic rápido en círculos y objetivos</span>
+    <span>🖱️ Clic rápido en círculos y objetivos (tipo osu!)</span>
   </aside>
 
   <footer class="foot">
     <span id="comboLabel">Combo x1</span>
-    <span class="keys">Flechas · Espacio · 1–4</span>
+    <span class="keys">⌨️ Flechas · Espacio · 1-4</span>
     <span id="roundLabel">Reto 0</span>
   </footer>
 
   <div class="overlay" id="overlay">
     <div class="sheet">
-      <div class="hero">
-        <img class="hero-cover" src="cover.webp" alt="" aria-hidden="true">
-        <div class="hero-shade"></div>
-        <div class="hero-inner">
-          <div class="sheet-eyebrow" aria-hidden="true">SoyMr presenta</div>
-          <h2 id="overlayTitle">Racha Infinita</h2>
-          <p id="overlayText">Retos cortos en un feed infinito. Mantén tu racha.</p>
-        </div>
-      </div>
+      <div class="sheet-logo">🔥</div>
+      <h2 id="overlayTitle">Racha Infinita</h2>
+      <p id="overlayText">Retos cortos en un feed infinito. Mantén tu racha.</p>
       <nav class="menu-tabs" aria-label="Menú principal">
-        <button type="button" class="menu-tab active" data-tab="home">Inicio</button>
-        <button type="button" class="menu-tab" data-tab="profile">Perfil</button>
-        <button type="button" class="menu-tab" data-tab="top">Top global</button>
-        <button type="button" class="menu-tab hidden" data-tab="admin" id="adminTab">Admin</button>
+        <button type="button" class="menu-tab active" data-tab="home">🏠 Inicio</button>
+        <button type="button" class="menu-tab" data-tab="profile">👤 Perfil</button>
+        <button type="button" class="menu-tab" data-tab="top">🌎 Top global</button>
+        <button type="button" class="menu-tab hidden" data-tab="admin" id="adminTab">🛡️ Admin</button>
       </nav>
       <section class="menu-panel" id="panel-home">
         <div class="best-score" id="bestScore"></div>
-        <button id="startBtn" class="big-btn">Jugar</button>
-        <div class="how"><span>Toca</span><span>Desliza</span><span>Memoriza</span><span>Reacciona</span></div>
+        <button id="startBtn" class="big-btn">▶ Jugar</button>
+        <div class="how"><span>👆 Toca</span><span>↔️ Desliza</span><span>🧠 Memoriza</span><span>⚡ Reacciona</span></div>
       </section>
       <section class="menu-panel hidden" id="panel-profile">
         <div class="auth-box" id="authBox">
@@ -110,7 +101,7 @@
             <p>Con Google tu progreso queda ligado a tu cuenta y entras al top global.</p>
             <div id="googleBtn" class="google-btn"></div>
             <input id="guestNameInput" class="name-input" type="text" maxlength="24" placeholder="Tu nombre de usuario (invitado)" autocomplete="nickname">
-            <button id="guestBtn" class="ghost-btn" type="button">Jugar como invitado</button>
+            <button id="guestBtn" class="ghost-btn" type="button">👤 Jugar como invitado</button>
             <p class="auth-msg" id="authMsg" role="status"></p>
           </div>
           <div id="authProfile" class="hidden">
@@ -119,7 +110,7 @@
             <button id="signOutBtn" class="mini-btn" type="button">Cerrar sesión</button>
           </div>
           <div id="authGuest" class="hidden">
-            <span><strong id="guestNameLabel">Invitado</strong></span>
+            <span>👤 <strong id="guestNameLabel">Invitado</strong></span>
             <button id="guestLoginBtn" class="mini-btn" type="button">Iniciar sesión</button>
             <div class="guest-name-row"><input id="guestNameEdit" class="name-input" type="text" maxlength="24" placeholder="Nombre de usuario" autocomplete="nickname"><button id="guestNameSave" class="mini-btn" type="button">Guardar nombre</button></div>
           </div>
@@ -134,19 +125,19 @@
       </section>
       <section class="menu-panel hidden" id="panel-admin">
         <div class="admin-head">
-          <strong>Panel Admin</strong>
+          <strong>🛡️ Panel Admin</strong>
           <span id="adminSummary">Jugadores que ya jugaron</span>
         </div>
         <div class="admin-tools">
-          <input id="adminSearch" class="name-input" type="search" placeholder="Buscar por nombre o correo" autocomplete="off">
+          <input id="adminSearch" class="name-input" type="search" placeholder="🔎 Buscar por nombre o correo" autocomplete="off">
           <select id="adminSort" class="admin-sort" aria-label="Ordenar jugadores">
-            <option value="best">Récord</option>
-            <option value="games">Partidas</option>
-            <option value="recent">Reciente</option>
-            <option value="level">Nivel máx.</option>
-            <option value="coins">Monedas</option>
+            <option value="best">🏆 Récord</option>
+            <option value="games">🎮 Partidas</option>
+            <option value="recent">🕐 Reciente</option>
+            <option value="level">⬆️ Nivel máx.</option>
+            <option value="coins">🪙 Monedas</option>
           </select>
-          <button id="adminRefresh" class="mini-btn" type="button">Actualizar</button>
+          <button id="adminRefresh" class="mini-btn" type="button">↻ Actualizar</button>
         </div>
         <p class="admin-note" id="adminNote" role="status"></p>
         <div class="admin-list" id="adminList"></div>
@@ -157,7 +148,7 @@
   </div>
 </div>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="config.js?v=20261225-8"></script>
-<script src="script.js?v=20261225-8"></script>
+<script src="config.js?v=20261225-9"></script>
+<script src="script.js?v=20261225-9"></script>
 </body>
 </html>
