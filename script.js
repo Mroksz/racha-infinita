@@ -56,6 +56,16 @@ const sfx = {
 };
 const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
 
+/* ---------- Modo PC / móvil ---------- */
+const pcQuery = window.matchMedia("(min-width: 900px) and (pointer: fine)");
+function applyMode() {
+  const saved = store.get("mode", null); // "pc" | "mobile" | null = automático
+  S.pc = saved ? saved === "pc" : pcQuery.matches;
+  document.body.classList.toggle("pc", S.pc);
+  $("modeBtn").textContent = S.pc ? "📱" : "🖥️";
+  $("modeBtn").title = S.pc ? "Cambiar a modo móvil" : "Cambiar a modo PC";
+}
+
 /* ---------- HUD ---------- */
 function hud() {
   $("score").textContent = S.score;
@@ -160,7 +170,8 @@ function fail(msg) {
 function cleanup() { if (S.cleanup) { try { S.cleanup(); } catch {} S.cleanup = null; } }
 
 const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold",
-  "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "cards"];
+  "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "cards",
+  "osu", "aim", "keys"];
 function nextRound() {
   if (!S.playing) return;
   S.round++; S.locked = false;
@@ -172,7 +183,7 @@ function nextRound() {
      odd: gameOdd, timing: gameTiming, memory: gameMemory, hold: gameHold,
      reaction: gameReaction, order: gameOrder, truefalse: gameTrueFalse,
      pair: gamePair, rhythm: gameRhythm, safe: gameSafe, word: gameWord,
-     cards: gameCards })[type]();
+     cards: gameCards, osu: gameOsu, aim: gameAim, keys: gameKeys })[type]();
 }
 
 /* ---------- Mini-retos ---------- */
@@ -210,7 +221,7 @@ function gameSwipe() {
     got === d.k ? win(100) : fail("↩️ ¡Dirección equivocada!");
   };
   const key = (e) => {
-    const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+    const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", w: "up", s: "down", a: "left", d: "right", W: "up", S: "down", A: "left", D: "right" };
     if (map[e.key] && !S.locked) { e.preventDefault(); map[e.key] === d.k ? win(100) : fail("↩️ ¡Dirección equivocada!"); }
   };
   card.addEventListener("pointerdown", down); card.addEventListener("pointerup", up);
@@ -523,6 +534,105 @@ function gameCards() {
     `🂡 Salió ${label(next)}: era ${isHigher ? "mayor" : "menor"}`);
   startTimer(baseTime() - 1);
 }
+
+/* ---------- Retos PC (ratón y teclado; también con toque) ---------- */
+function gameOsu() {
+  const total = clamp(4 + Math.floor(S.level / 2), 4, 7);
+  let step = 1;
+  const area = setCard("🎵 OSU!", "¡Clic en los círculos en orden!", "1, 2, 3… antes de que se cierre el anillo");
+  area.innerHTML = `<div class="count-badge" id="osuCount">Círculo 1 / ${total}</div><div class="arena" id="arena"></div>`;
+  const arena = $("arena");
+  for (let n = 1; n <= total; n++) {
+    const b = document.createElement("button");
+    b.className = "osu-circle" + (n === 1 ? " next" : "");
+    b.dataset.n = n;
+    b.style.left = (12 + rand(76)) + "%";
+    b.style.top = (14 + rand(72)) + "%";
+    b.innerHTML = `${n}<span class="ring"></span>`;
+    b.setAttribute("aria-label", "Círculo " + n);
+    b.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); if (S.locked || S.paused) return;
+      if (Number(b.dataset.n) !== step) { fail(`🎵 ¡Seguía el ${step}!`); return; }
+      b.classList.add("done"); b.classList.remove("next"); b.disabled = true;
+      sfx.tap(); buzz(10); step++;
+      if (step > total) { win(160); return; }
+      $("osuCount").textContent = `Círculo ${step} / ${total}`;
+      arena.querySelector(`[data-n="${step}"]`)?.classList.add("next");
+    });
+    arena.appendChild(b);
+  }
+  startTimer(baseTime() + 3);
+}
+function gameAim() {
+  const need = clamp(5 + Math.floor(S.level / 2), 5, 9);
+  let hits = 0, misses = 0;
+  const area = setCard("🎯 PUNTERÍA", `¡Acierta ${need} objetivos!`, "Con el ratón (o el dedo). 3 fallos y pierdes");
+  area.innerHTML = `<div class="count-badge" id="aimCount">🎯 0 / ${need} · fallos 0/3</div><div class="arena" id="arena"></div>`;
+  const arena = $("arena");
+  const spawn = () => {
+    arena.innerHTML = "";
+    const size = clamp(84 - S.level * 5, 46, 84);
+    const t = document.createElement("button");
+    t.className = "aim-target";
+    t.style.width = t.style.height = size + "px";
+    t.style.left = (10 + rand(80)) + "%";
+    t.style.top = (12 + rand(76)) + "%";
+    t.setAttribute("aria-label", "Objetivo");
+    t.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (S.locked || S.paused) return;
+      hits++; sfx.tap(); buzz(10);
+      $("aimCount").textContent = `🎯 ${hits} / ${need} · fallos ${misses}/3`;
+      if (hits >= need) win(160); else spawn();
+    });
+    arena.appendChild(t);
+  };
+  arena.addEventListener("pointerdown", () => {
+    if (S.locked || S.paused) return;
+    misses++; beep(200, .12, "sawtooth", .08); buzz(30);
+    $("aimCount").textContent = `🎯 ${hits} / ${need} · fallos ${misses}/3`;
+    if (misses >= 3) fail("🎯 ¡Demasiados fallos de puntería!");
+  });
+  spawn();
+  startTimer(baseTime() + 3);
+}
+function gameKeys() {
+  const pool = [
+    { k: "w", label: "W" }, { k: "a", label: "A" }, { k: "s", label: "S" }, { k: "d", label: "D" },
+    { k: "arrowup", label: "↑" }, { k: "arrowdown", label: "↓" },
+    { k: "arrowleft", label: "←" }, { k: "arrowright", label: "→" },
+    { k: "q", label: "Q" }, { k: "e", label: "E" }, { k: "r", label: "R" }, { k: "f", label: "F" }
+  ];
+  const len = clamp(4 + Math.floor(S.level / 2), 4, 7);
+  const seq = Array.from({ length: len }, () => pick(pool));
+  let step = 0;
+  const area = setCard("⌨️ TECLAS", "¡Pulsa la secuencia en orden!", "WASD, flechas y letras… o toca las teclas");
+  area.innerHTML = `<div class="key-seq" id="keySeq">${seq.map((s, i) =>
+    `<button class="key-chip${i === 0 ? " current" : ""}" data-i="${i}">${s.label}</button>`).join("")}</div>
+    <div class="count-badge" id="keyCount">Tecla 1 / ${len}</div>`;
+  const chips = [...area.querySelectorAll(".key-chip")];
+  const press = (k) => {
+    if (S.locked || S.paused) return;
+    if (k !== seq[step].k) { fail(`⌨️ Seguía la tecla ${seq[step].label}`); return; }
+    chips[step].classList.remove("current"); chips[step].classList.add("done");
+    sfx.tap(); buzz(10); step++;
+    if (step >= len) { win(150); return; }
+    chips[step].classList.add("current");
+    $("keyCount").textContent = `Tecla ${step + 1} / ${len}`;
+  };
+  chips.forEach((chip, i) => chip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    // En móvil se toca la tecla actual; tocar otra cuenta como error de secuencia.
+    press(i === step ? seq[step].k : "__wrong__");
+  }));
+  const key = (e) => {
+    const k = e.key.toLowerCase();
+    if (pool.some(p => p.k === k)) { e.preventDefault(); press(k); }
+  };
+  document.addEventListener("keydown", key);
+  S.cleanup = () => document.removeEventListener("keydown", key);
+  startTimer(baseTime() + 2);
+}
 function bindOptions(area, isRight, failMsg) {
   const btns = [...area.querySelectorAll(".opt")];
   btns.forEach(btn => btn.addEventListener("pointerdown", () =>
@@ -605,6 +715,12 @@ $("likeBtn").addEventListener("click", () => {
   S.likes++; sfx.tap(); burst("❤️"); hud();
   if (S.likes % 10 === 0) { S.coins += 5; store.set("coins", S.coins); toast("❤️ ¡+5 monedas por tu apoyo!"); hud(); }
 });
+$("modeBtn").addEventListener("click", () => {
+  store.set("mode", S.pc ? "mobile" : "pc");
+  applyMode();
+  toast(S.pc ? "🖥️ Modo PC activado" : "📱 Modo móvil activado");
+});
+pcQuery.addEventListener?.("change", () => { if (!store.get("mode", null)) applyMode(); });
 $("soundBtn").addEventListener("click", () => {
   S.sound = !S.sound; store.set("sound", S.sound); hud();
   if (S.sound) sfx.tap();
@@ -634,5 +750,6 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && S.playing && !S.paused) $("pauseBtn").click();
 });
+applyMode();
 renderStart();
 hud();

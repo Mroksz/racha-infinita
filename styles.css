@@ -122,3 +122,46 @@ body.paused .card *, body.paused .side-actions *{animation-play-state:paused !im
 .history h3{margin:0 0 6px;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.6)}
 .history ol{margin:0;padding-left:22px;color:rgba(255,255,255,.85);font-size:.92rem;line-height:1.55}
 .history .empty{color:rgba(255,255,255,.55);font-size:.9rem}
+
+/* ---------- Modo PC (pantallas anchas con ratón o forzado) ---------- */
+.pc-help{display:none}
+body.pc .phone{width:min(1080px,100vw);height:min(860px,100dvh)}
+body.pc .stage{padding:18px 84px 12px 22px}
+body.pc .card{padding:26px 34px;cursor:crosshair}
+body.pc .card h1{font-size:clamp(1.9rem,3.4vw,2.6rem)}
+body.pc .play-area{cursor:crosshair}
+body.pc .play-area button{cursor:crosshair}
+body.pc .options{max-width:760px}
+body.pc .grid-odd{max-width:680px}
+body.pc .opt:hover,body.pc .grid-odd button:hover{border-color:var(--cyan);background:rgba(34,211,238,.16)}
+body.pc .pc-help{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:center;
+  margin:0 16px;padding:10px 16px;border:1px solid rgba(255,255,255,.14);border-radius:16px;
+  background:rgba(255,255,255,.05);color:var(--muted);font-size:.86rem}
+body.pc .pc-help strong{color:#fff}
+.pc-help kbd{background:#26263a;border:1px solid rgba(255,255,255,.28);border-bottom-width:3px;
+  border-radius:6px;padding:1px 7px;color:#fff;font-family:inherit;font-weight:800;font-size:.8rem}
+body.pc .sheet{max-width:640px;margin:0 auto;border-radius:28px 28px 0 0}
+body.pc .overlay{align-items:center}
+body.pc .sheet{border-radius:28px}
+
+/* Retos PC: osu!, puntería y teclas */
+.arena{position:relative;width:100%;flex:1;min-height:280px;border:1px dashed rgba(255,255,255,.22);
+  border-radius:20px;background:radial-gradient(90% 90% at 50% 40%,rgba(124,58,237,.16),transparent 70%);overflow:hidden;cursor:crosshair}
+.osu-circle{position:absolute;width:74px;height:74px;margin:-37px 0 0 -37px;border-radius:50%;
+  border:4px solid #fff;color:#fff;font-size:1.7rem;font-weight:1000;cursor:crosshair;
+  background:radial-gradient(circle at 35% 30%,#f9a8d4,var(--pink) 55%,#9d174d);
+  box-shadow:0 10px 26px rgba(236,72,153,.5)}
+.osu-circle .ring{position:absolute;inset:-4px;border-radius:50%;border:3px solid var(--cyan);
+  animation:ringShrink 1.6s linear forwards;pointer-events:none}
+@keyframes ringShrink{from{transform:scale(2.1);opacity:.95}to{transform:scale(1);opacity:.25}}
+.osu-circle.next{outline:3px solid var(--gold);outline-offset:3px}
+.osu-circle.done{opacity:.25;transform:scale(.8)}
+.aim-target{position:absolute;border-radius:50%;border:3px solid #fff;cursor:crosshair;
+  background:radial-gradient(circle,#fff 0 18%,var(--red) 19% 42%,#fff 43% 62%,var(--red) 63% 100%);
+  box-shadow:0 8px 22px rgba(239,68,68,.55);transform:translate(-50%,-50%)}
+.aim-target:active{transform:translate(-50%,-50%) scale(.88)}
+.key-seq{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.key-chip{min-width:64px;padding:16px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);
+  border-bottom-width:5px;background:#26263a;color:#fff;font-size:1.5rem;font-weight:1000;cursor:pointer}
+.key-chip.current{border-color:var(--gold);background:rgba(251,191,36,.22);transform:translateY(-3px)}
+.key-chip.done{opacity:.35;border-color:var(--green);background:rgba(34,197,94,.25)}

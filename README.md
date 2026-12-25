@@ -15,7 +15,7 @@ Proyecto de [SoyMr](https://soymr.fun).
 - El **combo** multiplica tus puntos hasta x5 según tu racha.
 - Tu récord, mejor racha, nivel máximo, monedas y partidas se guardan en tu navegador (`localStorage`).
 
-## Los 16 tipos de reto
+## Los 19 tipos de reto
 
 | Reto | Qué haces |
 |---|---|
@@ -35,11 +35,18 @@ Proyecto de [SoyMr](https://soymr.fun).
 | 💣 Esquiva | Toca la única zona segura entre las bombas |
 | 🔤 Palabra | Completa la palabra con la letra que falta |
 | 🂡 Cartas | Adivina si la siguiente carta es mayor o menor |
+| 🎵 osu! | Clic en los círculos numerados en orden, con anillo que se cierra (PC) |
+| 🎯 Puntería | Acierta los objetivos con el ratón antes de fallar 3 veces (PC) |
+| ⌨️ Teclas | Pulsa la secuencia WASD/flechas/letras en orden (PC) |
 
 ## Controles
 
 - **Táctil / mouse:** tocar, deslizar y mantener presionado.
-- **Teclado:** flechas (deslizar), `Espacio` (precisión, aguanta, reacción y ritmo), `1-4` (opciones), `P` (pausa).
+- **Teclado:** flechas y `WASD` (deslizar y secuencias), `Espacio`/`Enter` (empezar; también precisión, aguanta, reacción y ritmo), `1-4` (opciones), `P` (pausa).
+
+## Modo PC 🖥️
+
+En pantallas anchas (≥900px) con ratón, el juego entra solo en **modo PC**: layout de escritorio más ancho, cursor tipo mira (crosshair) en el área de juego y panel inferior con la ayuda de controles. Con el botón 🖥️/📱 de arriba puedes alternar manualmente entre modo PC y móvil; tu elección se guarda en el navegador. Los retos 🎵 osu!, 🎯 Puntería y ⌨️ Teclas están pensados para ratón y teclado, pero también se pueden jugar tocando en móvil.
 - 🔊 Sonido con WebAudio (sin archivos), vibración en móvil y botón ❤️ estilo feed.
 
 ## Ejecutar localmente
