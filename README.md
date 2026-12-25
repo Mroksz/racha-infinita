@@ -13,7 +13,7 @@ Proyecto de [SoyMr](https://soymr.fun).
   - ⏳ **+3 segundos** (20🪙).
   - ⏭️ **Saltar reto** (15🪙).
 - El **combo** multiplica tus puntos hasta x5 según tu racha.
-- Tu récord, mejor racha, nivel máximo, monedas y partidas se guardan en tu navegador (`localStorage`).
+- Tu récord, mejor racha, nivel máximo, monedas, partidas e historial se guardan **por cuenta** en tu navegador (`localStorage`): tu cuenta de Google y el modo invitado tienen progresos separados.
 
 ## Los 19 tipos de reto
 
@@ -38,6 +38,40 @@ Proyecto de [SoyMr](https://soymr.fun).
 | 🎵 osu! | Clic en los círculos numerados en orden, con anillo que se cierra (PC) |
 | 🎯 Puntería | Acierta los objetivos con el ratón antes de fallar 3 veces (PC) |
 | ⌨️ Teclas | Pulsa la secuencia WASD/flechas/letras en orden (PC) |
+
+## Cuentas y tabla global 🌎
+
+Al abrir el juego eliges cómo entrar:
+
+- **Iniciar sesión con Google** (Google Identity Services): se muestra tu foto, nombre y correo, y tu progreso queda ligado a tu cuenta en este navegador. Puedes cerrar sesión desde la pantalla de inicio para cambiar de cuenta.
+- **Jugar como invitado**: progreso solo local, sin cuenta.
+
+La **tabla global (top 10)** está preparada para Firebase Firestore, pero **todavía no está conectada**: sin configuración, la tabla muestra solo tu marca local y un aviso, sin jugadores inventados.
+
+### Conectar Firebase (pendiente de Jaret)
+
+1. Crear el proyecto en [Firebase Console](https://console.firebase.google.com/) y registrar una app web.
+2. En **Authentication → Sign-in method**, activar **Google** y agregar `mroksz.github.io` a los dominios autorizados.
+3. Crear **Firestore Database** en modo producción.
+4. Pegar el `firebaseConfig` público en `config.js` (sustituir el `null`).
+5. Publicar estas reglas de Firestore (lectura pública de la tabla; cada quien escribe solo su documento):
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /leaderboard/{userId} {
+      allow read: if true;
+      allow create, update: if request.auth != null && request.auth.uid == userId;
+      allow delete: if false;
+    }
+  }
+}
+```
+
+Con eso, al terminar una partida con sesión de Google se sube tu récord a la colección `leaderboard` (nombre, foto, récord, racha, nivel y fecha) solo si supera el guardado, y la pantalla de inicio muestra el top 10 global.
+
+> Nota: el botón de Google usa el Client ID de RESPAWN, cuyo origen autorizado es `respawn.soymr.fun`. Para que funcione en `mroksz.github.io` hay que agregar ese origen en Google Cloud Console (credenciales OAuth → orígenes de JavaScript autorizados) o usar Firebase Auth con su propio dominio autorizado. Mientras tanto, el modo invitado funciona siempre.
 
 ## Controles
 
@@ -69,3 +103,5 @@ python3 -m http.server 8000
 - `index.html` — estructura y metadatos.
 - `styles.css` — diseño móvil primero, sin frameworks.
 - `script.js` — lógica completa del juego.
+- `config.js` — plantilla de configuración de Firebase (vacía hasta conectar el proyecto).
+- `cover.webp` — portada del juego.

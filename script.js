@@ -21,17 +21,48 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const store = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem("racha-" + k)); return v ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("racha-" + k, JSON.stringify(v)); } catch {} }
+  set(k, v) { try { localStorage.setItem("racha-" + k, JSON.stringify(v)); } catch {} },
+  remove(k) { try { localStorage.removeItem("racha-" + k); } catch {} }
 };
 
+/* ---------- Cuenta: Google o invitado ----------
+   El progreso se guarda separado por cuenta en este navegador.
+   Invitado conserva el progreso que ya existía antes de las cuentas. */
+const GOOGLE_CLIENT_ID = "842445496017-dlvf3adtqjch8gm1domqkjgdee4vkhuk.apps.googleusercontent.com";
+let profile = store.get("profile", null);           // {name,email,picture} | null
+let access = profile ? "google" : store.get("access", "choose"); // choose|guest|google
+let googleCredential = null; // solo en memoria, para Firebase Auth; nunca se guarda
+const accountId = () => (access === "google" && profile?.email)
+  ? "user-" + profile.email.toLowerCase() : "guest";
+const pkey = (k) => "progress-" + accountId() + "-" + k;
+function progressGet(k, d) {
+  const v = store.get(pkey(k), undefined);
+  if (v !== undefined) return v;
+  // Migración: el progreso viejo sin cuentas pasa a ser del invitado.
+  return accountId() === "guest" ? store.get(k, d) : d;
+}
+const progressSet = (k, v) => store.set(pkey(k), v);
+const esc = (t = "") => String(t).replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
 const S = {
-  playing: false, paused: false, score: 0, coins: store.get("coins", 0),
+  playing: false, paused: false, score: 0, coins: progressGet("coins", 0),
   lives: 3, streak: 0, bestStreakRun: 0, level: 1, xp: 0, round: 0,
   likes: 0, shield: false, sound: store.get("sound", true),
-  best: store.get("best", 0), bestStreak: store.get("bestStreak", 0),
-  bestLevel: store.get("bestLevel", 1), games: store.get("games", 0),
+  best: progressGet("best", 0), bestStreak: progressGet("bestStreak", 0),
+  bestLevel: progressGet("bestLevel", 1), games: progressGet("games", 0),
   deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true
 };
+function saveProgress() {
+  progressSet("coins", S.coins); progressSet("best", S.best);
+  progressSet("bestStreak", S.bestStreak); progressSet("bestLevel", S.bestLevel);
+  progressSet("games", S.games);
+}
+function loadProgress() {
+  S.coins = progressGet("coins", 0); S.best = progressGet("best", 0);
+  S.bestStreak = progressGet("bestStreak", 0);
+  S.bestLevel = progressGet("bestLevel", 1); S.games = progressGet("games", 0);
+}
 
 /* ---------- Sonido (WebAudio, sin archivos) ---------- */
 let AC = null;
@@ -139,7 +170,7 @@ function win(points = 100) {
   S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
   S.xp++;
   const coinGain = 2 + rand(4) + (S.streak % 5 === 0 ? 8 : 0);
-  S.coins += coinGain; store.set("coins", S.coins);
+  S.coins += coinGain; progressSet("coins", S.coins);
   $("card").classList.add("good");
   const fb = $("feedback"); fb.className = "feedback ok";
   fb.textContent = pick(["¡Eso! 🔥", "¡Perfecto! ⚡", "¡Vas volando! 🚀", "¡Imparable! 💥"]) + ` +${gained} · +${coinGain}🪙`;
@@ -647,10 +678,17 @@ function bindOptions(area, isRight, failMsg) {
 
 /* ---------- Inicio / fin / poderes ---------- */
 /* Pequeña base local: historial de partidas guardado en el navegador */
-function loadHistory() { try { return JSON.parse(localStorage.getItem("racha-history") || "[]"); } catch { return []; } }
+function loadHistory() {
+  const list = store.get(pkey("history"), undefined);
+  if (Array.isArray(list)) return list;
+  if (accountId() === "guest") { // historial anterior a las cuentas = invitado
+    try { return JSON.parse(localStorage.getItem("racha-history") || "[]"); } catch { return []; }
+  }
+  return [];
+}
 function saveHistory(entry) {
   const list = loadHistory(); list.unshift(entry);
-  try { localStorage.setItem("racha-history", JSON.stringify(list.slice(0, 10))); } catch {}
+  progressSet("history", list.slice(0, 10));
   return list;
 }
 function renderStart() {
@@ -662,15 +700,18 @@ function renderStart() {
     ? "<ol>" + list.slice(0, 5).map((g) => `<li><b>${g.score} pts</b> · 🔥${g.streak} · Nv. ${g.level} · ${g.date}</li>`).join("") + "</ol>"
     : '<p class="empty">Todavía no hay partidas guardadas.</p>');
   $("records").innerHTML = recordsHtml();
+  renderAuth();
+  renderLeaderboard();
 }
 function recordsHtml() {
   return `<span>Récord<b>${S.best}</b></span><span>Mejor racha<b>🔥 ${S.bestStreak}</b></span>
           <span>Nivel máx.<b>${S.bestLevel}</b></span><span>Partidas<b>${S.games}</b></span>`;
 }
 function startGame() {
+  if (access === "choose") { toast("👆 Primero inicia sesión o entra como invitado"); return; }
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
     bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
-  S.games++; store.set("games", S.games);
+  S.games++; progressSet("games", S.games);
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   hud(); toast("🔥 ¡Mantén la racha!");
@@ -682,7 +723,7 @@ function gameOver() {
   S.best = Math.max(S.best, S.score);
   S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
   S.bestLevel = Math.max(S.bestLevel, S.level);
-  store.set("best", S.best); store.set("bestStreak", S.bestStreak); store.set("bestLevel", S.bestLevel);
+  saveProgress();
   saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level,
     date: new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" }) });
   sfx.over(); buzz([120, 60, 200]);
@@ -691,6 +732,7 @@ function gameOver() {
     `Hiciste <b>${S.score} puntos</b> · racha de 🔥${S.bestStreakRun} · nivel ${S.level} · ${S.round} retos.` +
     (isRecord ? "<br>¡Tu mejor marca hasta ahora!" : `<br>Tu récord es ${S.best}. ¿Otra vez?`);
   renderStart();
+  syncLeaderboard();
   $("startBtn").textContent = "🔁 Otra vez";
   $("shareBtn").classList.remove("hidden");
   $("overlay").classList.remove("hidden");
@@ -699,7 +741,7 @@ function gameOver() {
 function spend(cost, fn, msg) {
   if (!S.playing || S.locked) return;
   if (S.coins < cost) { toast(`🪙 Te faltan monedas (${cost})`); sfx.bad(); return; }
-  S.coins -= cost; store.set("coins", S.coins); fn(); toast(msg); sfx.coin(); hud();
+  S.coins -= cost; progressSet("coins", S.coins); fn(); toast(msg); sfx.coin(); hud();
 }
 $("shieldBtn").addEventListener("click", () => {
   if (S.shield) { toast("🛡️ Ya tienes escudo activo"); return; }
@@ -713,7 +755,7 @@ $("skipBtn").addEventListener("click", () => {
 });
 $("likeBtn").addEventListener("click", () => {
   S.likes++; sfx.tap(); burst("❤️"); hud();
-  if (S.likes % 10 === 0) { S.coins += 5; store.set("coins", S.coins); toast("❤️ ¡+5 monedas por tu apoyo!"); hud(); }
+  if (S.likes % 10 === 0) { S.coins += 5; progressSet("coins", S.coins); toast("❤️ ¡+5 monedas por tu apoyo!"); hud(); }
 });
 $("modeBtn").addEventListener("click", () => {
   store.set("mode", S.pc ? "mobile" : "pc");
@@ -743,13 +785,158 @@ $("shareBtn").addEventListener("click", async () => {
   catch { toast(text); }
 });
 document.addEventListener("keydown", (e) => {
-  if (!S.playing && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); startGame(); }
+  if (!S.playing && access !== "choose" && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); startGame(); }
   if (e.key.toLowerCase() === "p") { setPaused(!S.paused); return; }
   if (S.paused) return;
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && S.playing && !S.paused) $("pauseBtn").click();
 });
+
+/* ---------- Acceso con Google / invitado ---------- */
+function renderAuth() {
+  $("authChoose").classList.toggle("hidden", access !== "choose");
+  $("authProfile").classList.toggle("hidden", access !== "google");
+  $("authGuest").classList.toggle("hidden", access !== "guest");
+  $("startBtn").disabled = access === "choose";
+  $("startBtn").textContent = access === "choose" ? "Elige cómo entrar 👆"
+    : ($("startBtn").textContent.includes("Otra vez") ? "🔁 Otra vez" : "▶ Jugar");
+  if (access === "google" && profile) {
+    $("profilePhoto").src = profile.picture || "";
+    $("profilePhoto").style.display = profile.picture ? "" : "none";
+    $("profileName").textContent = profile.name || "Mi cuenta";
+    $("profileEmail").textContent = profile.email || "";
+  }
+  if (access === "choose") initGoogleButton();
+}
+function setAccess(next, nextProfile = null) {
+  saveProgress(); // guarda el progreso de la cuenta saliente
+  access = next; profile = nextProfile;
+  store.set("access", access);
+  if (profile) store.set("profile", profile); else store.remove("profile");
+  loadProgress();
+  renderStart(); hud();
+}
+$("guestBtn").addEventListener("click", () => { setAccess("guest"); toast("👤 Jugando como invitado"); });
+$("guestLoginBtn").addEventListener("click", () => setAccess("choose"));
+$("signOutBtn").addEventListener("click", () => {
+  googleCredential = null;
+  try { window.google?.accounts?.id?.disableAutoSelect(); } catch {}
+  setAccess("choose");
+  toast("Sesión cerrada");
+});
+function decodeJwt(token) {
+  const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(decodeURIComponent(escape(atob(part))));
+}
+let googleInitTried = false;
+function initGoogleButton() {
+  if (googleInitTried) return;
+  const msg = $("authMsg");
+  const fail = () => {
+    msg.textContent = "⚠️ Google no cargó aquí (puede faltar autorizar este sitio). Puedes jugar como invitado sin problema.";
+  };
+  const tryInit = (tries = 0) => {
+    if (window.google?.accounts?.id) {
+      try {
+        window.google.accounts.id.initialize({
+          client_id: GOOGLE_CLIENT_ID,
+          callback: (res) => {
+            try {
+              const data = decodeJwt(res.credential);
+              if (!data.email) throw new Error("sin correo");
+              googleCredential = res.credential;
+              setAccess("google", { name: data.name || "", email: data.email, picture: data.picture || "" });
+              toast("👋 ¡Hola, " + (data.given_name || data.name || "") + "!");
+              syncLeaderboard();
+            } catch { msg.textContent = "⚠️ No se pudo leer tu cuenta de Google. Intenta de nuevo o entra como invitado."; }
+          }
+        });
+        window.google.accounts.id.renderButton($("googleBtn"),
+          { theme: "filled_black", size: "large", shape: "pill", text: "signin_with", locale: "es" });
+        googleInitTried = true;
+        // Si el origen no está autorizado, Google no dibuja el botón.
+        setTimeout(() => { if (!$("googleBtn").querySelector("iframe, div[role=button]")) fail(); }, 4000);
+      } catch { fail(); }
+    } else if (tries < 20) setTimeout(() => tryInit(tries + 1), 300);
+    else fail();
+  };
+  tryInit();
+}
+
+/* ---------- Tabla global (Firebase Firestore, opcional) ----------
+   Sin window.RACHA_FIREBASE_CONFIG en config.js no se inventa nada:
+   se muestra tu marca local y el aviso de que falta conectar Firebase. */
+let fbPromise = null;
+function firebaseReady() {
+  const cfg = window.RACHA_FIREBASE_CONFIG;
+  if (!cfg || !cfg.apiKey || !cfg.projectId) return null;
+  fbPromise = fbPromise || (async () => {
+    const [{ initializeApp }, authMod, fsMod] = await Promise.all([
+      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"),
+      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js"),
+      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js")
+    ]);
+    const app = initializeApp(cfg);
+    return { auth: authMod.getAuth(app), db: fsMod.getFirestore(app), authMod, fsMod };
+  })();
+  return fbPromise;
+}
+async function firebaseUser() {
+  const fb = await firebaseReady(); if (!fb) return null;
+  if (fb.auth.currentUser) return { fb, user: fb.auth.currentUser };
+  if (!googleCredential) return { fb, user: null }; // sesión restaurada: falta entrar de nuevo
+  const cred = fb.authMod.GoogleAuthProvider.credential(googleCredential);
+  const { user } = await fb.authMod.signInWithCredential(fb.auth, cred);
+  return { fb, user };
+}
+let leaderboardCache = null;
+async function renderLeaderboard() {
+  const box = $("leaderboard");
+  const localRow = S.best > 0
+    ? `<li class="me"><span>${access === "google" && profile ? esc(profile.name || "Tú") : "Tú (invitado)"}</span><b>${S.best} pts</b></li>` : "";
+  if (!window.RACHA_FIREBASE_CONFIG) {
+    box.innerHTML = `<h3>🌎 Top global</h3>
+      ${localRow ? `<ol>${localRow}</ol>` : ""}
+      <p class="empty">La tabla global se activa al conectar Firebase. Por ahora tu récord vive en este navegador.</p>`;
+    return;
+  }
+  box.innerHTML = `<h3>🌎 Top global</h3><p class="empty">Cargando tabla…</p>`;
+  try {
+    const fb = await firebaseReady();
+    const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
+      fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(10));
+    const snap = await fb.fsMod.getDocs(q);
+    leaderboardCache = snap.docs.map((d) => d.data());
+    box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
+      ? "<ol>" + leaderboardCache.map((r) =>
+          `<li>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : ""}` +
+          `<span>${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
+      : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
+  } catch {
+    box.innerHTML = `<h3>🌎 Top global</h3>${localRow ? `<ol>${localRow}</ol>` : ""}
+      <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
+  }
+}
+async function syncLeaderboard() {
+  if (!window.RACHA_FIREBASE_CONFIG || access !== "google" || !profile || S.best <= 0) return;
+  try {
+    const session = await firebaseUser();
+    if (!session?.user) return; // sin credencial fresca no se sube nada
+    const { fb, user } = session;
+    const ref = fb.fsMod.doc(fb.db, "leaderboard", user.uid);
+    const prev = await fb.fsMod.getDoc(ref);
+    if (prev.exists() && (prev.data().best || 0) >= S.best) return;
+    await fb.fsMod.setDoc(ref, {
+      name: profile.name || user.displayName || "Jugador",
+      photo: profile.picture || user.photoURL || "",
+      best: S.best, streak: S.bestStreak, level: S.bestLevel,
+      updatedAt: fb.fsMod.serverTimestamp()
+    }, { merge: true });
+    renderLeaderboard();
+  } catch { /* sin red o sin permisos: el juego sigue igual */ }
+}
+
 applyMode();
 renderStart();
 hud();
