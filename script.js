@@ -700,6 +700,15 @@ function renderStart() {
     ? "<ol>" + list.slice(0, 5).map((g) => `<li><b>${g.score} pts</b> · 🔥${g.streak} · Nv. ${g.level} · ${g.date}</li>`).join("") + "</ol>"
     : '<p class="empty">Todavía no hay partidas guardadas.</p>');
   $("records").innerHTML = recordsHtml();
+  const lp = store.get(pkey("lastPlayed"), null);
+  const lpTxt = lp ? new Date(lp).toLocaleString("es-MX", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }) : "Todavía no juegas";
+  $("profileStats").innerHTML =
+    `<div><span>🏆 Récord</span><b>${S.best} pts</b></div>` +
+    `<div><span>🔥 Mejor racha</span><b>${S.bestStreak}</b></div>` +
+    `<div><span>⬆️ Nivel máximo</span><b>Nv. ${S.bestLevel}</b></div>` +
+    `<div><span>🎮 Partidas</span><b>${S.games}</b></div>` +
+    `<div><span>🪙 Monedas</span><b>${S.coins}</b></div>` +
+    `<div><span>🕐 Última vez que jugaste</span><b>${lpTxt}</b></div>`;
   renderAuth();
   renderLeaderboard();
 }
@@ -724,6 +733,7 @@ function gameOver() {
   S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
   S.bestLevel = Math.max(S.bestLevel, S.level);
   saveProgress();
+  progressSet("lastPlayed", Date.now());
   saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level,
     date: new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" }) });
   sfx.over(); buzz([120, 60, 200]);
@@ -925,13 +935,30 @@ async function renderLeaderboard() {
     }
     box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
       ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
-          `<li><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+          `<li class="top-row" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
           `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
+    box.querySelectorAll(".top-row").forEach((row) => row.addEventListener("click", () => showPlayer(leaderboardCache[Number(row.dataset.i)])));
   } catch {
     box.innerHTML = `<h3>🌎 Top global</h3>${localRow ? `<ol>${localRow}</ol>` : ""}
       <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
   }
+}
+function showPlayer(r) {
+  if (!r) return;
+  const card = $("playerCard");
+  let last = "—";
+  const ts = r.lastPlayed || (r.updatedAt && r.updatedAt.toDate ? r.updatedAt.toDate().getTime() : null);
+  if (ts) last = new Date(ts).toLocaleString("es-MX", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" });
+  card.innerHTML =
+    `<div class="player-head">${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}<strong>${esc(r.name || "Jugador")}</strong></div>` +
+    `<div class="profile-stats">` +
+    `<div><span>🏆 Récord</span><b>${Number(r.best) || 0} pts</b></div>` +
+    `<div><span>🔥 Mejor racha</span><b>${Number(r.streak) || 0}</b></div>` +
+    `<div><span>⬆️ Nivel máximo</span><b>Nv. ${Number(r.level) || 1}</b></div>` +
+    (r.games != null ? `<div><span>🎮 Partidas</span><b>${Number(r.games) || 0}</b></div>` : "") +
+    `<div><span>🕐 Última vez que jugó</span><b>${last}</b></div></div>`;
+  card.classList.remove("hidden");
 }
 async function syncLeaderboard() {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose" || S.best <= 0) return;
@@ -945,7 +972,7 @@ async function syncLeaderboard() {
     await fb.fsMod.setDoc(ref, {
       name: (access === "google" && profile?.name) || user.displayName || "Invitado",
       photo: (access === "google" && profile?.picture) || user.photoURL || "",
-      best: S.best, streak: S.bestStreak, level: S.bestLevel,
+      best: S.best, streak: S.bestStreak, level: S.bestLevel, games: S.games, lastPlayed: store.get(pkey("lastPlayed"), null),
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
     renderLeaderboard();
