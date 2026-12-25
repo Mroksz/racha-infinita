@@ -118,7 +118,9 @@ function applyMode() {
   const saved = store.get("mode", null); // "pc" | "mobile" | null = automático
   S.pc = saved ? saved === "pc" : pcQuery.matches;
   document.body.classList.toggle("pc", S.pc);
-  $("modeBtn").textContent = S.pc ? "📱" : "🖥️";
+  $("modeBtn").innerHTML = S.pc
+    ? '<svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/></svg>'
+    : '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M9 21h6v-2H9z"/></svg>';
   $("modeBtn").title = S.pc ? "Cambiar a modo móvil" : "Cambiar a modo PC";
 }
 
@@ -140,7 +142,7 @@ function animateScore() {
 function hud() {
   if (!S.playing) { shownScore = S.score; $("score").textContent = S.score; }
   $("coins").textContent = S.coins;
-  $("hearts").textContent = "❤️".repeat(Math.max(0, S.lives)) + "🖤".repeat(Math.max(0, 3 - S.lives));
+  $("hearts").innerHTML = Array.from({length:3},(_,i)=>`<span class="heart${i<S.lives?" on":""}">♥</span>`).join("");
   $("level").textContent = S.level;
   $("streak").textContent = S.streak;
   $("best").textContent = Math.max(S.best, S.score);
@@ -148,9 +150,12 @@ function hud() {
   $("comboLabel").textContent = "Combo x" + combo();
   $("roundLabel").textContent = "Reto " + S.round;
   $("likes").textContent = (S.likes % 10) + "/10";
-  $("soundBtn").textContent = S.sound ? "🔊" : "🔇";
+  $("soundBtn").innerHTML = S.sound
+    ? '<svg class="ic" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a3.5 3.5 0 0 0-2-3.2v6.4a3.5 3.5 0 0 0 2-3.2z"/></svg>'
+    : '<svg class="ic" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3l3-3-1.4-1.4-3 3-3-3L10.8 9l3 3-3 3 1.4 1.4 3-3 3 3 1.4-1.4z"/></svg>';
+  $("soundBtn").classList.toggle("off", !S.sound);
   $("shieldBtn").classList.toggle("armed", S.shield);
-  $("shieldLabel").textContent = S.shield ? "¡Activo!" : "Escudo 30🪙";
+  $("shieldLabel").textContent = S.shield ? "¡Activo!" : "Escudo · 30";
   $("diffLabel").textContent = "⚡ " + baseTime().toFixed(1) + "s";
   const canUse = S.playing && !S.paused && !S.locked;
   $("likeBtn").disabled = !(S.playing && !S.paused);
@@ -1002,14 +1007,14 @@ function startGame() {
   S.games++; progressSet("games", S.games); progressSet("lastPlayed", Date.now()); syncLeaderboard();
   shownScore = 0; unlockAudio(); sfx.good();
   $("overlay").classList.add("hidden");
-  $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
+  $("pauseBtn").innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   hud(); toast("🔥 ¡Mantén la racha!");
   nextRound();
 }
 function gameOver() {
   S.playing = false; S.paused = false;
   $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
-  $("pauseBtn").textContent = "⏸️";
+  $("pauseBtn").innerHTML = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
   cleanup(); cancelAnimationFrame(S.raf);
   const isRecord = S.score > S.bestAtStart && S.score > 0; // S.best ya sube en vivo
   S.best = Math.max(S.best, S.score);
@@ -1079,7 +1084,9 @@ $("soundBtn").addEventListener("click", () => {
 function setPaused(paused) {
   if (!S.playing || S.paused === paused) return;
   S.paused = paused;
-  $("pauseBtn").textContent = S.paused ? "▶️" : "⏸️";
+  $("pauseBtn").innerHTML = S.paused
+    ? '<svg class="ic" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>'
+    : '<svg class="ic" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
   $("pauseOverlay").classList.toggle("hidden", !S.paused);
   document.body.classList.toggle("paused", S.paused);
   if (S.paused) { S.pauseLeft = Math.max(0, S.deadline - performance.now()); cancelAnimationFrame(S.raf); }

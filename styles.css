@@ -284,3 +284,216 @@ body.pc .stage{padding-right:96px}
   .card{padding:14px 12px}
   .card h1{font-size:1.35rem;margin:8px 0 2px}
 }
+
+/* ============================================================
+   UI 2026-12-25: interfaz limpia tipo juego móvil / TikTok
+   Capa de pulido sobre los estilos base (sin tocar lógica).
+   ============================================================ */
+:root{
+  --bg:#0a0a14;--panel:rgba(255,255,255,.07);--panel-2:rgba(255,255,255,.11);
+  --line:rgba(255,255,255,.14);--muted:#b9b9cf;--radius:22px;
+  --shadow:0 18px 44px rgba(0,0,0,.5);
+}
+body{background:#040409}
+.phone{
+  background:
+    radial-gradient(90% 55% at 85% -5%,rgba(124,58,237,.5) 0%,transparent 60%),
+    radial-gradient(80% 50% at -10% 105%,rgba(236,72,153,.38) 0%,transparent 60%),
+    radial-gradient(60% 40% at 50% 55%,rgba(34,211,238,.10) 0%,transparent 70%),
+    var(--bg);
+}
+.ic{width:18px;height:18px;fill:currentColor;flex:none;display:block}
+.ic-star{fill:var(--gold)}
+.ic-coin{fill:var(--gold)} .ic-coin-in{fill:#b45309}
+
+/* ---------- HUD: una sola fila, sin envolverse ---------- */
+.hud{flex-wrap:nowrap;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 6px}
+.brand{flex:none;gap:6px}
+.brand strong{font-size:.78rem;letter-spacing:.14em}
+.logo{font-size:1.45rem}
+.hud-stats{flex:1;min-width:0;flex-wrap:nowrap;gap:6px;justify-content:center;margin-left:0}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;font-size:.88rem;font-weight:800;
+  background:var(--panel-2);border:1px solid var(--line);backdrop-filter:blur(8px);
+  font-variant-numeric:tabular-nums;min-height:34px}
+.pill b{font-variant-numeric:tabular-nums}
+.hearts{gap:2px;letter-spacing:0}
+.heart{font-size:.95rem;line-height:1;color:rgba(255,255,255,.22)}
+.heart.on{color:#fb2c55;filter:drop-shadow(0 2px 6px rgba(251,44,85,.55))}
+.hud-btns{flex:none;gap:6px}
+.icon-btn{width:36px;height:36px;display:grid;place-items:center;color:#fff;
+  background:var(--panel-2);border:1px solid var(--line);backdrop-filter:blur(8px);
+  transition:transform .15s,background .15s}
+.icon-btn:active{transform:scale(.9)}
+.icon-btn.off{color:var(--muted)}
+.levelbar{gap:8px;padding:2px 14px 7px;font-size:.82rem;flex-wrap:nowrap;white-space:nowrap}
+.levelbar .best,.levelbar .streak,.levelbar .diff{flex:none}
+.xp{height:7px;min-width:36px;background:rgba(255,255,255,.12)}
+.timerbar{height:5px;margin:0 14px;background:rgba(255,255,255,.1)}
+#timerFill{transition:width .1s linear}
+
+/* ---------- Escenario y tarjeta ---------- */
+.stage{padding:10px 74px 8px 12px}
+body.pc .stage{padding:16px 104px 12px 22px}
+.card{border-radius:28px;padding:16px 16px 12px;gap:2px;
+  background:linear-gradient(170deg,rgba(255,255,255,.13),rgba(255,255,255,.045) 55%);
+  border:1px solid var(--line);box-shadow:var(--shadow)}
+.card-tag{flex:none;padding:5px 14px;font-size:.68rem;letter-spacing:.26em;
+  color:#a5f3fc;background:rgba(34,211,238,.16);border:1px solid rgba(34,211,238,.35)}
+.card h1{flex:none;margin:10px 0 2px;font-size:clamp(1.35rem,5.6vw,1.9rem);font-weight:900;letter-spacing:-.01em;text-wrap:balance}
+.card p{flex:none;color:var(--muted);font-size:.92rem;line-height:1.35;text-wrap:balance}
+.play-area{flex:1;min-height:0;gap:12px;padding:10px 0 4px;justify-content:center;overflow:hidden}
+.feedback{flex:none;min-height:1.5em;font-size:1rem}
+.count-badge{flex:none;font-size:1.05rem;font-weight:900;padding:6px 16px;
+  background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:999px;
+  font-variant-numeric:tabular-nums}
+.arena{border:1.5px dashed rgba(255,255,255,.25);border-radius:22px;
+  background:radial-gradient(85% 85% at 50% 38%,rgba(124,58,237,.2),rgba(0,0,0,.18) 75%)}
+.big-emoji{font-size:clamp(3.4rem,15vw,5rem)}
+.opt{border-radius:20px;background:var(--panel-2);border:1px solid var(--line);
+  min-height:64px;padding:14px 8px;transition:transform .12s,background .12s,border-color .12s}
+.opt:active{transform:scale(.95);background:rgba(124,58,237,.35)}
+.grid-odd{gap:8px}
+.grid-odd button{border-radius:18px;background:var(--panel);border:1px solid var(--line);
+  padding:10px 0;font-size:clamp(1.5rem,7vw,2rem);transition:transform .12s}
+.grid-odd button:active{transform:scale(.93)}
+.mem-btns{gap:8px}
+.mem-btns button{border-radius:18px;padding:14px 0;font-size:clamp(1.7rem,8vw,2.2rem)}
+.seq{min-height:52px;gap:8px}
+.count-grid{gap:4px;align-content:center}
+.pos-grid{width:min(300px,86%);gap:9px}
+.word-slots{font-size:clamp(1.6rem,7vw,2rem)}
+.letter-tiles button{width:50px;height:56px}
+.key-chip{min-width:56px;padding:14px 8px}
+.react-pad{width:min(280px,84%)}
+.playing-card{width:118px;height:164px}
+.action-btn{padding:15px 32px}
+.orb{width:clamp(96px,28vw,118px);height:clamp(96px,28vw,118px)}
+
+/* ---------- Botones laterales tipo TikTok ---------- */
+.side-actions{right:8px;bottom:14px;gap:12px}
+body.pc .side-actions{right:18px;gap:16px}
+.side-btn{width:58px;gap:4px;padding:0;background:none}
+.side-btn span{width:48px;height:48px;color:#fff;
+  background:rgba(20,20,34,.72);border:1px solid var(--line);
+  backdrop-filter:blur(10px);box-shadow:0 10px 24px rgba(0,0,0,.45);
+  transition:transform .15s,background .15s,border-color .15s}
+.side-btn span .ic{width:22px;height:22px}
+#likeBtn span{color:#fb2c55}
+#hintBtn span{color:var(--gold)}
+#shieldBtn span{color:#7dd3fc}
+#timeBtn span{color:#a5f3fc}
+#skipBtn span{color:#e9d5ff}
+.side-btn small{font-size:.64rem;font-weight:800;line-height:1.2;color:#fff;
+  text-shadow:0 1px 6px rgba(0,0,0,.9);white-space:nowrap}
+.side-btn small b{color:#fda4af}
+.side-btn:active span{transform:scale(.88)}
+.side-btn.armed span{background:rgba(34,197,94,.45);border-color:var(--green);color:#fff;
+  box-shadow:0 0 0 3px rgba(34,197,94,.35),0 10px 24px rgba(0,0,0,.45)}
+.side-btn:disabled{opacity:.35}
+.side-btn:disabled span{box-shadow:none}
+
+/* ---------- Pie ---------- */
+.foot{padding:6px 16px calc(10px + env(safe-area-inset-bottom));font-size:.8rem;align-items:center}
+.foot .keys{opacity:.75}
+#comboLabel{background:rgba(251,191,36,.14);border:1px solid rgba(251,191,36,.4);
+  color:var(--gold);border-radius:999px;padding:3px 11px}
+#roundLabel{font-variant-numeric:tabular-nums}
+
+/* ---------- Menú / hoja ---------- */
+.overlay{background:rgba(4,4,10,.66);backdrop-filter:blur(10px)}
+.sheet{border-radius:30px 30px 0 0;padding:20px 20px calc(18px + env(safe-area-inset-bottom));
+  background:linear-gradient(180deg,#202033,#12121f);border-top:1px solid var(--line);
+  max-height:94dvh;overscroll-behavior:contain}
+body.pc .sheet{border-radius:30px;max-height:92dvh}
+.sheet-logo{font-size:2.5rem;line-height:1;filter:drop-shadow(0 8px 20px rgba(236,72,153,.55))}
+.sheet h2{font-size:1.8rem;font-weight:1000;letter-spacing:-.01em;margin:4px 0 2px}
+#overlayText{font-size:.95rem}
+.menu-tabs{flex-wrap:nowrap;gap:4px;margin:16px 0 8px;padding:4px;border-radius:999px;
+  background:rgba(0,0,0,.35);border:1px solid var(--line)}
+.menu-tab{flex:1 1 0;min-width:0;padding:10px 4px;font-size:.88rem;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;transition:background .18s,color .18s}
+.menu-panel{padding:6px 0 2px;animation:panelIn .25s ease}
+@keyframes panelIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.best-score{margin:10px 0 2px}
+.best-score b{font-size:2.9rem;font-variant-numeric:tabular-nums;
+  text-shadow:0 6px 26px rgba(251,191,36,.4)}
+.big-btn{border-radius:20px;padding:19px;font-size:1.3rem;letter-spacing:.01em;
+  transition:transform .15s,filter .15s}
+.big-btn:active{transform:scale(.98);filter:brightness(1.12)}
+.ghost-btn{border-radius:16px;background:var(--panel);border:1px solid var(--line)}
+.ghost-btn:active{transform:scale(.98)}
+.how{margin:14px 0 4px;gap:7px}
+.how span{padding:6px 12px;font-size:.84rem;background:var(--panel);border:1px solid var(--line)}
+.auth-box{border-radius:20px;background:var(--panel);border:1px solid var(--line);padding:16px}
+#authProfile img{width:52px;height:52px;border:2px solid rgba(255,255,255,.25)}
+.mini-btn{background:var(--panel-2);border:1px solid var(--line);padding:9px 15px;min-height:40px}
+.mini-btn:active{transform:scale(.96)}
+.name-input{background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:16px;min-height:50px}
+.name-input:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(34,211,238,.25)}
+.records{gap:10px;margin:4px 0 10px}
+.records span{flex:1;min-width:64px;background:var(--panel);border:1px solid var(--line);
+  border-radius:16px;padding:10px 6px;font-size:.8rem}
+.profile-stats{gap:9px}
+.profile-stats div{border-radius:18px;background:var(--panel);border:1px solid var(--line);padding:12px 14px}
+.profile-stats b{font-variant-numeric:tabular-nums}
+.history h3,.leaderboard h3{letter-spacing:.16em;color:var(--muted)}
+.history ol{line-height:1.7}
+.top-list li{padding:11px 13px;border-radius:18px;background:var(--panel);border:1px solid var(--line)}
+.top-list li:nth-child(1){border-color:rgba(251,191,36,.55);background:rgba(251,191,36,.09)}
+.top-list b{font-variant-numeric:tabular-nums}
+.player-card{border-radius:22px}
+.admin-row{border-radius:18px;background:var(--panel)}
+.admin-tools .name-input{min-height:48px}
+.admin-sort{min-height:48px;border-radius:16px}
+.credit{margin:14px 0 0;opacity:.85}
+
+/* ---------- Pausa y toast ---------- */
+.pause-overlay{border-radius:28px;background:rgba(4,4,12,.8)}
+.pause-icon{display:flex;gap:10px;justify-content:center}
+.pause-icon span{width:16px;height:56px;border-radius:6px;background:#fff;
+  box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.toast{top:12px;font-size:.92rem;padding:10px 18px;box-shadow:var(--shadow);
+  white-space:normal;text-align:center;line-height:1.3}
+
+/* ---------- Responsive fino ---------- */
+@media(max-width:420px){
+  .brand strong{display:none}            /* solo la flama: libera espacio al HUD */
+  .hud{gap:6px;padding-left:10px;padding-right:10px}
+  .pill{padding:5px 9px;font-size:.84rem}
+  .icon-btn{width:34px;height:34px}
+  .levelbar{font-size:.78rem;gap:6px;padding-left:12px;padding-right:12px}
+  .stage{padding:8px 70px 6px 10px}
+  .card{padding:13px 12px 10px;border-radius:24px}
+  .side-actions{right:6px;gap:10px;bottom:10px}
+  .side-btn{width:54px}
+  .side-btn span{width:44px;height:44px}
+  .foot .keys{display:none}
+  .sheet{padding-left:16px;padding-right:16px}
+  .menu-tab{font-size:.82rem}
+}
+@media(max-width:340px){
+  .pill{padding:4px 7px;font-size:.78rem}
+  .heart{font-size:.82rem}
+  .icon-btn{width:31px;height:31px}
+  .levelbar .best{display:none}
+  .stage{padding-right:64px}
+  .side-btn{width:50px}.side-btn span{width:41px;height:41px}
+  .side-btn small{font-size:.58rem}
+}
+@media(max-height:700px){
+  .card h1{font-size:1.25rem;margin-top:7px}
+  .card p{font-size:.86rem}
+  .big-emoji{font-size:3.2rem}
+  .opt{min-height:56px;padding:10px 6px}
+  .side-actions{gap:8px}
+  .side-btn span{width:42px;height:42px}
+  .sheet-logo{font-size:2rem}
+  .best-score b{font-size:2.3rem}
+}
+body.pc .hud{padding-left:22px;padding-right:22px}
+body.pc .levelbar,body.pc .timerbar{margin-left:8px;margin-right:8px}
+body.pc .side-btn{width:66px}
+body.pc .side-btn span{width:54px;height:54px}
+body.pc .side-btn span .ic{width:25px;height:25px}
+body.pc .side-btn small{font-size:.7rem}
+body.pc .opt:hover{transform:translateY(-2px)}
