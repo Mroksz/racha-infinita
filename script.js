@@ -1123,7 +1123,7 @@ function initGoogleButton() {
               googleCredential = res.credential;
               setAccess("google", { name: data.name || "", email: data.email, picture: data.picture || "" });
               toast("👋 ¡Hola, " + (data.given_name || data.name || "") + "!");
-              syncLeaderboard();
+              loadCloudProgress().then(() => syncLeaderboard());
             } catch { msg.textContent = "⚠️ No se pudo leer tu cuenta de Google. Intenta de nuevo o entra como invitado."; }
           }
         });
@@ -1221,6 +1221,27 @@ function showPlayer(r) {
     (r.games != null ? `<div><span>🎮 Partidas</span><b>${Number(r.games) || 0}</b></div>` : "") +
     `<div><span>🕐 Última vez que jugó</span><b>${last}</b></div></div>`;
   card.classList.remove("hidden");
+}
+async function loadCloudProgress() {
+  // Con Google, el progreso vive en la nube: se descarga y se fusiona con el local.
+  if (!window.RACHA_FIREBASE_CONFIG || access !== "google") return;
+  try {
+    const session = await firebaseUser();
+    if (!session?.user) return;
+    const { fb, user } = session;
+    const snap = await fb.fsMod.getDoc(fb.fsMod.doc(fb.db, "users", user.uid));
+    const cloud = snap.exists() ? snap.data().progress : null;
+    if (cloud) {
+      S.coins = Math.max(S.coins, cloud.coins || 0);
+      S.best = Math.max(S.best, cloud.best || 0);
+      S.bestStreak = Math.max(S.bestStreak, cloud.bestStreak || 0);
+      S.bestLevel = Math.max(S.bestLevel, cloud.bestLevel || 1);
+      S.games = Math.max(S.games, cloud.games || 0);
+      if (cloud.lastPlayed) progressSet("lastPlayed", Math.max(store.get(pkey("lastPlayed"), 0) || 0, cloud.lastPlayed));
+      saveProgress(); renderStart(); hud();
+      toast("☁️ Progreso de tu cuenta cargado");
+    }
+  } catch { /* sin red: sigue el progreso local */ }
 }
 async function syncLeaderboard() {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose" || S.best <= 0) return;
