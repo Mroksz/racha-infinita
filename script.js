@@ -67,24 +67,35 @@ function loadProgress() {
 }
 
 /* ---------- Sonido (WebAudio, sin archivos) ---------- */
-let AC = null;
-function beep(freq, dur = 0.12, type = "sine", vol = 0.16, when = 0) {
-  if (!S.sound) return;
+let AC = null, masterGain = null;
+function unlockAudio() {
   try {
     AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-    if (AC.state === "suspended") AC.resume();
+    if (!masterGain) { masterGain = AC.createGain(); masterGain.gain.value = 0.9; masterGain.connect(AC.destination); }
+    if (AC.state === "suspended" || AC.state === "interrupted") AC.resume();
+  } catch {}
+}
+// iOS/Safari solo deja sonar tras un toque del usuario: desbloquea en cada gesto.
+document.addEventListener("pointerdown", unlockAudio, { passive: true });
+document.addEventListener("touchend", unlockAudio, { passive: true });
+document.addEventListener("keydown", unlockAudio);
+function beep(freq, dur = 0.12, type = "sine", vol = 0.3, when = 0) {
+  if (!S.sound) return;
+  try {
+    unlockAudio();
+    if (!AC || AC.state !== "running") return;
     const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur);
+    o.connect(g).connect(masterGain || AC.destination); o.start(t); o.stop(t + dur);
   } catch {}
 }
 const sfx = {
-  tap: () => beep(620 + S.streak * 18, 0.07, "triangle", 0.12),
-  good: () => { beep(660, .1, "triangle"); beep(880, .12, "triangle", .16, .07); beep(1320, .16, "sine", .14, .14); },
-  bad: () => { beep(220, .2, "sawtooth", .1); beep(150, .28, "sawtooth", .1, .08); },
+  tap: () => beep(620 + S.streak * 18, 0.09, "triangle", 0.28),
+  good: () => { beep(660, .12, "triangle", .32); beep(880, .14, "triangle", .32, .07); beep(1320, .2, "sine", .3, .14); },
+  bad: () => { beep(220, .22, "sawtooth", .22); beep(150, .3, "sawtooth", .22, .08); },
   level: () => [523, 659, 784, 1046].forEach((f, i) => beep(f, .16, "triangle", .16, i * .09)),
-  coin: () => beep(1560, .09, "square", .06),
+  coin: () => beep(1560, .1, "square", .14),
   over: () => [392, 330, 262, 196].forEach((f, i) => beep(f, .26, "triangle", .15, i * .16))
 };
 const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
@@ -100,8 +111,22 @@ function applyMode() {
 }
 
 /* ---------- HUD ---------- */
+let shownScore = 0, scoreRaf = 0;
+function animateScore() {
+  cancelAnimationFrame(scoreRaf);
+  const from = shownScore, to = S.score, t0 = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / 450);
+    shownScore = Math.round(from + (to - from) * k);
+    $("score").textContent = shownScore;
+    if (k < 1) scoreRaf = requestAnimationFrame(step);
+  };
+  scoreRaf = requestAnimationFrame(step);
+  const pill = $("score").parentElement;
+  pill.classList.remove("score-pop"); void pill.offsetWidth; pill.classList.add("score-pop");
+}
 function hud() {
-  $("score").textContent = S.score;
+  if (!S.playing) { shownScore = S.score; $("score").textContent = S.score; }
   $("coins").textContent = S.coins;
   $("hearts").textContent = "❤️".repeat(Math.max(0, S.lives)) + "🖤".repeat(Math.max(0, 3 - S.lives));
   $("level").textContent = S.level;
@@ -178,6 +203,9 @@ function win(points = 100) {
   cancelAnimationFrame(S.raf); cleanup();
   const gained = Math.round((points + timeLeftFrac() * 60) * combo());
   S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
+  if (S.score > S.best) { S.best = S.score; progressSet("best", S.best); }
+  S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun); progressSet("bestStreak", S.bestStreak);
+  animateScore();
   S.xp++;
   const coinGain = 2 + rand(4) + (S.streak % 5 === 0 ? 8 : 0);
   S.coins += coinGain; progressSet("coins", S.coins);
@@ -923,6 +951,7 @@ function startGame() {
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
     bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
   S.games++; progressSet("games", S.games); progressSet("lastPlayed", Date.now()); syncLeaderboard();
+  shownScore = 0; unlockAudio(); sfx.good();
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   hud(); toast("🔥 ¡Mantén la racha!");
@@ -992,7 +1021,8 @@ $("modeBtn").addEventListener("click", () => {
 pcQuery.addEventListener?.("change", () => { if (!store.get("mode", null)) applyMode(); });
 $("soundBtn").addEventListener("click", () => {
   S.sound = !S.sound; store.set("sound", S.sound); hud();
-  if (S.sound) sfx.tap();
+  if (S.sound) { unlockAudio(); setTimeout(() => sfx.good(), 60); toast("🔊 Sonido activado"); }
+  else toast("🔇 Sonido apagado");
 });
 function setPaused(paused) {
   if (!S.playing || S.paused === paused) return;

@@ -239,3 +239,6 @@ body.pc .stage{padding-right:96px}
 .letter-tiles{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 .letter-tiles button{width:54px;height:60px;border-radius:14px;border:1px solid rgba(255,255,255,.3);border-bottom-width:5px;background:#26263a;color:#fff;font-size:1.6rem;font-weight:1000;cursor:pointer}
 .letter-tiles button.done{opacity:.3;border-color:var(--green)}
+
+.score-pop{animation:scorePop .45s ease;border-color:var(--gold)!important}
+@keyframes scorePop{40%{transform:scale(1.22);background:rgba(251,191,36,.35)}}
