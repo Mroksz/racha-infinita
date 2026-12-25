@@ -147,7 +147,7 @@ function hud() {
   $("streak").textContent = S.streak;
   $("best").textContent = Math.max(S.best, S.score);
   $("xpFill").style.width = (S.xp % 5) * 20 + "%";
-  $("comboLabel").textContent = "🔥 Combo x" + combo();
+  $("comboLabel").textContent = "Combo ×" + combo();
   $("comboLabel").dataset.fire = combo();
   document.body.dataset.combo = combo();
   $("roundLabel").textContent = "Reto " + S.round;
@@ -1288,7 +1288,7 @@ async function renderLeaderboard() {
       `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`;
     const podium = leaderboardCache.slice(0, 3).map((r, i) =>
       `<div class="podium-slot podium-${i + 1} top-row" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas">` +
-      `<span class="podium-medal">${["🥇","🥈","🥉"][i]}</span>` +
+      `<span class="podium-medal">${i + 1}</span>` +
       (r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`) +
       `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b><span class="podium-base">${i + 1}</span></div>`).join("");
     box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
