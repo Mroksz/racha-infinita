@@ -313,3 +313,10 @@ body.pc .stage{padding-right:96px}
 .top-row:focus-visible,.admin-row:focus-visible,.player-close:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 @media(max-width:420px){.menu-tabs{grid-template-columns:repeat(3,1fr)}.menu-tab{font-size:.86rem}}
 .leaderboard .sync-note{color:#fbbf24;background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.35);border-radius:12px;padding:8px 10px}
+
+.top-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.refresh-btn{border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:inherit;border-radius:999px;padding:8px 14px;font:inherit;font-weight:700;cursor:pointer}
+.refresh-btn:active{transform:scale(.96)}
+.refresh-btn:disabled{opacity:.55;cursor:wait}
+.refresh-btn.spinning{animation:refreshSpin .7s linear infinite}
+@keyframes refreshSpin{to{transform:rotate(360deg)}}

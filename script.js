@@ -2041,6 +2041,18 @@ document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("cl
   if (btn.dataset.tab === "manual") renderManual();
   if (btn.dataset.tab === "admin") renderAdmin();
 }));
+$("refreshTop").addEventListener("click", async () => {
+  const btn = $("refreshTop");
+  if (btn.disabled) return;
+  btn.disabled = true; btn.classList.add("spinning"); btn.textContent = "↻ Actualizando…";
+  try {
+    if (access !== "choose") await syncLeaderboard({ render:false });
+    await renderLeaderboard();
+    toast("🌎 Top actualizado");
+  } finally {
+    btn.disabled = false; btn.classList.remove("spinning"); btn.textContent = "↻ Actualizar";
+  }
+});
 // Tocar fuera de la tarjeta de estadísticas la cierra (y guarda si es la tuya).
 $("panel-top").addEventListener("click", (e) => {
   if (!e.target.closest(".top-row, .player-card")) closePlayerCard();
