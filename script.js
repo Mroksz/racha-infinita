@@ -720,7 +720,7 @@ function startGame() {
   if (access === "choose") { toast("👆 Primero inicia sesión o entra como invitado"); return; }
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
     bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
-  S.games++; progressSet("games", S.games);
+  S.games++; progressSet("games", S.games); progressSet("lastPlayed", Date.now()); syncLeaderboard();
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   hud(); toast("🔥 ¡Mantén la racha!");
@@ -968,11 +968,11 @@ async function syncLeaderboard() {
     const { fb, user } = session;
     const ref = fb.fsMod.doc(fb.db, "leaderboard", user.uid);
     const prev = await fb.fsMod.getDoc(ref);
-    if (prev.exists() && (prev.data().best || 0) >= S.best) return;
+    const prevBest = prev.exists() ? (prev.data().best || 0) : 0;
     await fb.fsMod.setDoc(ref, {
       name: (access === "google" && profile?.name) || user.displayName || "Invitado",
       photo: (access === "google" && profile?.picture) || user.photoURL || "",
-      best: S.best, streak: S.bestStreak, level: S.bestLevel, games: S.games, lastPlayed: store.get(pkey("lastPlayed"), null),
+      best: Math.max(prevBest, S.best), streak: S.bestStreak, level: S.bestLevel, games: S.games, lastPlayed: store.get(pkey("lastPlayed"), null),
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
     renderLeaderboard();
