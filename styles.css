@@ -242,3 +242,30 @@ body.pc .stage{padding-right:96px}
 
 .score-pop{animation:scorePop .45s ease;border-color:var(--gold)!important}
 @keyframes scorePop{40%{transform:scale(1.22);background:rgba(251,191,36,.35)}}
+
+/* Panel Admin (solo cuenta de Jaret) */
+.menu-tabs{flex-wrap:wrap}
+.admin-head{display:flex;flex-direction:column;gap:2px;text-align:left;margin-top:6px}
+.admin-head strong{font-size:1.15rem}
+.admin-head span{color:var(--muted);font-size:.88rem}
+.admin-tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.admin-tools .name-input{flex:1 1 180px;margin-top:0;text-align:left}
+.admin-sort{border:1px solid rgba(255,255,255,.25);background:#26263a;color:#fff;border-radius:14px;padding:0 10px;font-weight:800;min-height:48px}
+.admin-note{color:var(--muted);font-size:.86rem;text-align:left;margin:10px 0 0}
+.admin-note:empty{display:none}
+.admin-list{display:flex;flex-direction:column;gap:8px;margin-top:12px;text-align:left}
+.admin-row{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:1px solid rgba(255,255,255,.12);border-radius:16px;background:rgba(255,255,255,.06);color:#fff;cursor:pointer;text-align:left}
+.admin-row:active{transform:scale(.98)}
+.admin-row img{width:42px;height:42px;border-radius:50%;object-fit:cover;flex:none}
+.admin-row .avatar-fallback{width:42px!important;height:42px;flex:none}
+.admin-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.admin-meta strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admin-meta small{color:var(--muted);font-size:.8rem;line-height:1.35}
+.admin-row>b{color:#fbbf24;white-space:nowrap}
+.admin-sub{color:var(--muted);font-size:.85rem;margin-top:2px;word-break:break-all}
+.admin-uid{color:var(--muted);font-size:.75rem;word-break:break-all;margin-top:4px}
+.admin-list .empty{color:rgba(255,255,255,.55);font-size:.9rem}
+
+/* Secuencias y conteos largos sin desbordar en móvil */
+.seq{flex-wrap:wrap;justify-content:center;font-size:clamp(1.7rem,7vw,2.6rem)}
+.count-grid{font-size:clamp(1.15rem,5.4vw,1.55rem)}

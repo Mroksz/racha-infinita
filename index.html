@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Racha Infinita — retos en feed infinito</title>
   <meta property="og:title" content="Racha Infinita — retos en feed infinito" />
-  <meta property="og:image" content="https://mroksz.github.io/racha-infinita/cover.webp" />
+  <meta property="og:image" content="https://racha.soymr.fun/cover.webp" />
   <link rel="icon" type="image/webp" href="cover.webp" />
 <meta name="description" content="Racha Infinita: juego web de retos cortos en feed infinito. Desliza, toca, memoriza y mantén tu racha. Proyecto de SoyMr.">
 <meta name="theme-color" content="#0b0b12">
@@ -13,7 +13,7 @@
 <meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=20261225-3">
+<link rel="stylesheet" href="styles.css?v=20261225-4">
 </head>
 <body>
 <div class="phone" id="phone">
@@ -87,6 +87,7 @@
         <button type="button" class="menu-tab active" data-tab="home">🏠 Inicio</button>
         <button type="button" class="menu-tab" data-tab="profile">👤 Perfil</button>
         <button type="button" class="menu-tab" data-tab="top">🌎 Top global</button>
+        <button type="button" class="menu-tab hidden" data-tab="admin" id="adminTab">🛡️ Admin</button>
       </nav>
       <section class="menu-panel" id="panel-home">
         <div class="best-score" id="bestScore"></div>
@@ -122,11 +123,32 @@
         <div class="leaderboard" id="leaderboard"></div>
         <div class="player-card hidden" id="playerCard"></div>
       </section>
+      <section class="menu-panel hidden" id="panel-admin">
+        <div class="admin-head">
+          <strong>🛡️ Panel Admin</strong>
+          <span id="adminSummary">Jugadores que ya jugaron</span>
+        </div>
+        <div class="admin-tools">
+          <input id="adminSearch" class="name-input" type="search" placeholder="🔎 Buscar por nombre o correo" autocomplete="off">
+          <select id="adminSort" class="admin-sort" aria-label="Ordenar jugadores">
+            <option value="best">🏆 Récord</option>
+            <option value="games">🎮 Partidas</option>
+            <option value="recent">🕐 Reciente</option>
+            <option value="level">⬆️ Nivel máx.</option>
+            <option value="coins">🪙 Monedas</option>
+          </select>
+          <button id="adminRefresh" class="mini-btn" type="button">↻ Actualizar</button>
+        </div>
+        <p class="admin-note" id="adminNote" role="status"></p>
+        <div class="admin-list" id="adminList"></div>
+        <div class="player-card hidden" id="adminDetail"></div>
+      </section>
       <p class="credit">Proyecto de <a href="https://soymr.fun" target="_blank" rel="noopener">SoyMr</a></p>
     </div>
   </div>
+</div>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="config.js?v=20261225-3"></script>
-<script src="script.js?v=20261225-3"></script>
+<script src="config.js?v=20261225-4"></script>
+<script src="script.js?v=20261225-4"></script>
 </body>
 </html>

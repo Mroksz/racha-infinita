@@ -28,6 +28,11 @@ const store = {
 /* ---------- Cuenta: Google o invitado ----------
    El progreso se guarda separado por cuenta en este navegador.
    Invitado conserva el progreso que ya existía antes de las cuentas. */
+const ADMIN_EMAIL = "okmr50422@gmail.com"; // perfil admin de Jaret
+const isAdmin = () => access === "google" && !!profile &&
+  String(profile.email || "").toLowerCase() === ADMIN_EMAIL;
+const isTyping = (e) => !!(e.target && e.target.closest &&
+  e.target.closest("input, textarea, select, [contenteditable]"));
 const GOOGLE_CLIENT_ID = "842445496017-dlvf3adtqjch8gm1domqkjgdee4vkhuk.apps.googleusercontent.com";
 let profile = store.get("profile", null);           // {name,email,picture} | null
 let access = profile ? "google" : store.get("access", "choose"); // choose|guest|google
@@ -53,7 +58,7 @@ const S = {
   likes: 0, shield: false, sound: store.get("sound", true),
   best: progressGet("best", 0), bestStreak: progressGet("bestStreak", 0),
   bestLevel: progressGet("bestLevel", 1), games: progressGet("games", 0),
-  deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true
+  deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true, bestAtStart: 0
 };
 function saveProgress() {
   progressSet("coins", S.coins); progressSet("best", S.best);
@@ -83,20 +88,27 @@ function beep(freq, dur = 0.12, type = "sine", vol = 0.3, when = 0) {
   if (!S.sound) return;
   try {
     unlockAudio();
-    if (!AC || AC.state !== "running") return;
-    const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, t);
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(masterGain || AC.destination); o.start(t); o.stop(t + dur);
+    if (!AC) return;
+    const play = () => {
+      if (!S.sound || AC.state !== "running") return;
+      const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g).connect(masterGain || AC.destination); o.start(t); o.stop(t + dur);
+    };
+    // En iOS el primer toque desbloquea pero resume() es asíncrono:
+    // sin esto, los primeros sonidos se perdían.
+    if (AC.state === "running") play();
+    else AC.resume().then(play).catch(() => {});
   } catch {}
 }
 const sfx = {
   tap: () => beep(620 + S.streak * 18, 0.09, "triangle", 0.28),
   good: () => { beep(660, .12, "triangle", .32); beep(880, .14, "triangle", .32, .07); beep(1320, .2, "sine", .3, .14); },
   bad: () => { beep(220, .22, "sawtooth", .22); beep(150, .3, "sawtooth", .22, .08); },
-  level: () => [523, 659, 784, 1046].forEach((f, i) => beep(f, .16, "triangle", .16, i * .09)),
+  level: () => [523, 659, 784, 1046].forEach((f, i) => beep(f, .16, "triangle", .3, i * .09)),
   coin: () => beep(1560, .1, "square", .14),
-  over: () => [392, 330, 262, 196].forEach((f, i) => beep(f, .26, "triangle", .15, i * .16))
+  over: () => [392, 330, 262, 196].forEach((f, i) => beep(f, .26, "triangle", .28, i * .16))
 };
 const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
 
@@ -142,7 +154,9 @@ function hud() {
   $("diffLabel").textContent = "⚡ " + baseTime().toFixed(1) + "s";
   const canUse = S.playing && !S.paused && !S.locked;
   $("likeBtn").disabled = !(S.playing && !S.paused);
-  $("hintBtn").disabled = !canUse || S.coins < 10;
+  const hasHint = [...document.querySelectorAll("#playArea .opt:not(:disabled)")]
+    .some(b => b.dataset.correct === "0");
+  $("hintBtn").disabled = !canUse || S.coins < 10 || !hasHint;
   $("shieldBtn").disabled = !canUse || S.shield || S.coins < 30;
   $("timeBtn").disabled = !canUse || S.coins < 20;
   $("skipBtn").disabled = !canUse || S.coins < 15;
@@ -215,14 +229,15 @@ function win(points = 100) {
   sfx.good(); if (coinGain >= 8) sfx.coin(); buzz(25); burst();
   if (S.xp % 5 === 0) {
     S.level++; sfx.level();
+    S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel);
     const unlock = {2:"🧠 ¡Retos cerebrales: patrones y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
       4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🔥 Zonas más chicas y distractores tramposos",
       6:"💀 Cuadrículas 4×4 y secuencias largas",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
-    setTimeout(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
-    if (S.level % 3 === 0 && S.lives < 3) { S.lives++; setTimeout(() => toast("❤️ ¡Vida extra!"), 900); }
+    delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
+    if (S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
   }
   hud();
-  setTimeout(nextRound, 620);
+  delay(nextRound, 620);
 }
 function fail(msg) {
   if (S.paused) return;
@@ -233,13 +248,30 @@ function fail(msg) {
   sfx.bad(); buzz([60, 40, 90]);
   if (S.shield) {
     S.shield = false; toast("🛡️ ¡El escudo te salvó!"); hud();
-    setTimeout(nextRound, 850); return;
+    delay(nextRound, 850); return;
   }
   S.lives--; S.streak = 0; hud();
   if (S.lives <= 0) { setTimeout(gameOver, 850); return; }
-  setTimeout(nextRound, 850);
+  delay(nextRound, 850);
 }
-function cleanup() { if (S.cleanup) { try { S.cleanup(); } catch {} S.cleanup = null; } }
+const roundTimers = new Set();
+function delay(fn, ms) {
+  // Como setTimeout, pero la pausa congela la fase (memoria, ritmo, reacción…)
+  // y cleanup() puede cancelarlo para que no se cruce con el siguiente reto.
+  let id;
+  const tick = () => {
+    roundTimers.delete(id);
+    if (!S.playing) return;
+    if (S.paused) { id = setTimeout(tick, 120); roundTimers.add(id); return; }
+    fn();
+  };
+  id = setTimeout(tick, ms); roundTimers.add(id);
+  return id;
+}
+function cleanup() {
+  roundTimers.forEach(clearTimeout); roundTimers.clear();
+  if (S.cleanup) { try { S.cleanup(); } catch {} S.cleanup = null; }
+}
 
 const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold",
   "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "cards",
@@ -287,7 +319,7 @@ function gameTap() {
     $("tapCount").textContent = `${done} / ${need}`;
     if (done >= need) win(110); else move();
   });
-  startTimer(baseTime());
+  startTimer(Math.max(baseTime(), need * 0.24 + 1)); // 20 toques no caben en 2.8s
 }
 function gameSwipe() {
   const dirs = [
@@ -308,12 +340,14 @@ function gameSwipe() {
     got === d.k ? win(100) : fail("↩️ ¡Dirección equivocada!");
   };
   const key = (e) => {
+    if (isTyping(e)) return;
     const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", w: "up", s: "down", a: "left", d: "right", W: "up", S: "down", A: "left", D: "right" };
     if (map[e.key] && !S.locked) { e.preventDefault(); map[e.key] === d.k ? win(100) : fail("↩️ ¡Dirección equivocada!"); }
   };
-  card.addEventListener("pointerdown", down); card.addEventListener("pointerup", up);
+  card.addEventListener("pointerdown", down);
+  document.addEventListener("pointerup", up); // soltar fuera de la tarjeta también cuenta
   document.addEventListener("keydown", key);
-  S.cleanup = () => { card.removeEventListener("pointerdown", down); card.removeEventListener("pointerup", up); document.removeEventListener("keydown", key); };
+  S.cleanup = () => { card.removeEventListener("pointerdown", down); document.removeEventListener("pointerup", up); document.removeEventListener("keydown", key); };
   startTimer(baseTime() - 1);
 }
 function gameColor() {
@@ -322,7 +356,7 @@ function gameColor() {
     { n: "AMARILLO", c: "#eab308" }, { n: "MORADO", c: "#a855f7" }, { n: "ROSA", c: "#ec4899" }
   ];
   const word = pick(colors);
-  let ink = pick(colors); if (ink.n === word.n) ink = pick(colors);
+  let ink = pick(colors); while (ink.n === word.n) ink = pick(colors);
   const opts = shuffle([ink, ...shuffle(colors.filter(c => c.n !== ink.n)).slice(0, 3)]);
   const area = setCard("🎨 COLOR", "¿De qué COLOR está escrita?", "No leas la palabra… mira la tinta 👀");
   area.innerHTML = `<div class="word" style="color:${ink.c}">${word.n}</div>
@@ -357,20 +391,23 @@ function gameOdd() {
   area.querySelectorAll("button").forEach(btn =>
     btn.addEventListener("pointerdown", () =>
       btn.dataset.odd === "true" ? win(110) : fail("🔍 ¡Ese era igual a los demás!")));
-  startTimer(baseTime() + 1);
+  startTimer(baseTime() + 1 + (total >= 20 ? 1.2 : 0));
 }
 function gameTiming() {
-  const zoneW = clamp(30 - S.level * 2.6, 8, 30), zoneL = rand(100 - zoneW);
+  const zoneW = clamp(30 - S.level * 2.6, 10, 30), zoneL = rand(100 - zoneW);
   const area = setCard("🎯 PRECISIÓN", "¡Deténlo en la zona verde!", "Toca el botón o pulsa Espacio ⌨️");
   area.innerHTML = `<div class="big-emoji">🎯</div>
     <div class="track"><div class="zone" style="left:${zoneL}%;width:${zoneW}%"></div><div class="marker" id="marker"></div></div>
     <button class="action-btn" id="stopBtn">¡AHORA!</button>`;
-  let pos = 0, dir = 1, raf = 0;
-  const speed = 1.5 + S.level * 0.42;
-  const move = () => {
-    pos += dir * speed;
-    if (pos >= 100 || pos <= 0) { dir *= -1; pos = clamp(pos, 0, 100); }
-    const m = $("marker"); if (m) m.style.left = pos + "%";
+  let pos = 0, dir = 1, raf = 0, last = performance.now();
+  const speed = Math.min(170, 90 + S.level * 14); // %/s, igual a 60 o 120 Hz
+  const move = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (!S.paused) {
+      pos += dir * speed * dt;
+      if (pos >= 100 || pos <= 0) { dir *= -1; pos = clamp(pos, 0, 100); }
+      const m = $("marker"); if (m) m.style.left = pos + "%";
+    }
     raf = requestAnimationFrame(move);
   };
   raf = requestAnimationFrame(move);
@@ -390,11 +427,11 @@ function gameMemory() {
     <div class="mem-btns">${symbols.map((s, i) => `<button data-i="${i}" disabled>${s}</button>`).join("")}</div>`;
   S.locked = true; // sin temporizador mientras se muestra
   const spans = area.querySelectorAll("#seq span");
-  seq.forEach((_, i) => setTimeout(() => {
+  seq.forEach((_, i) => delay(() => {
     spans.forEach(s => s.classList.remove("on"));
     if (spans[i]) { spans[i].classList.add("on"); beep(500 + seq[i] * 140, .14, "triangle", .13); }
   }, 450 + i * clamp(560 - S.level * 35, 300, 560)));
-  setTimeout(() => {
+  delay(() => {
     if (!S.playing) return;
     spans.forEach(s => { s.classList.remove("on"); s.textContent = "❔"; });
     $("cardTitle").textContent = "¡Ahora repítela!";
@@ -412,19 +449,20 @@ function gameMemory() {
       });
     });
     S.locked = false; hud();
-    startTimer(baseTime() + 3);
+    startTimer(baseTime() + 3 + len * 0.35);
   }, 450 + len * clamp(560 - S.level * 35, 300, 560) + 250);
 }
 function gameHold() {
-  const zoneL = 55 + rand(25), zoneW = clamp(26 - S.level * 2.2, 8, 26);
+  const zoneL = 50 + rand(25), zoneW = clamp(26 - S.level * 2.2, 10, 26);
   const area = setCard("✊ AGUANTA", "Mantén y suelta en la zona verde", "Mantén presionado el botón (o Espacio) y suelta a tiempo");
   area.innerHTML = `<div class="big-emoji">🔋</div>
     <div class="holdbar"><div class="holdzone" style="left:${zoneL}%;width:${zoneW}%"></div><div class="holdfill" id="holdFill"></div></div>
     <button class="action-btn" id="holdBtn">MANTÉN…</button>`;
-  let val = 0, raf = 0, holding = false, started = false;
-  const loop = () => {
-    if (holding) {
-      val += 0.85 + S.level * 0.16;
+  let val = 0, raf = 0, holding = false, started = false, last = performance.now();
+  const loop = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (holding && !S.paused) {
+      val += Math.min(68, 52 + S.level * 3) * dt; // %/s, igual a 60 o 120 Hz
       const f = $("holdFill"); if (f) f.style.width = clamp(val, 0, 100) + "%";
       if (val >= 100) { fail("💥 ¡Te pasaste de carga!"); return; }
     }
@@ -439,11 +477,13 @@ function gameHold() {
   };
   const btn = $("holdBtn");
   btn.addEventListener("pointerdown", start);
-  btn.addEventListener("pointerup", end); btn.addEventListener("pointerleave", end);
-  const kd = (e) => { if (e.code === "Space" && !e.repeat) start(e); };
-  const ku = (e) => { if (e.code === "Space") end(); };
+  // Soltar fuera del botón cuenta; antes pointerleave fallaba al deslizar el dedo.
+  document.addEventListener("pointerup", end);
+  document.addEventListener("pointercancel", end);
+  const kd = (e) => { if (e.code === "Space" && !e.repeat && !isTyping(e)) start(e); };
+  const ku = (e) => { if (e.code === "Space" && !isTyping(e)) end(); };
   document.addEventListener("keydown", kd); document.addEventListener("keyup", ku);
-  S.cleanup = () => { cancelAnimationFrame(raf); document.removeEventListener("keydown", kd); document.removeEventListener("keyup", ku); };
+  S.cleanup = () => { cancelAnimationFrame(raf); document.removeEventListener("pointerup", end); document.removeEventListener("pointercancel", end); document.removeEventListener("keydown", kd); document.removeEventListener("keyup", ku); };
   startTimer(baseTime() + 2);
 }
 
@@ -453,7 +493,7 @@ function gameReaction() {
   const pad = $("reactPad");
   S.locked = true; // sin temporizador hasta la señal
   let ready = false, shownAt = 0;
-  const signal = setTimeout(() => {
+  const signal = delay(() => {
     if (!S.playing) return;
     ready = true; shownAt = performance.now(); S.locked = false; hud();
     pad.className = "react-pad go"; pad.innerHTML = "🟢<span>¡TOCA!</span>";
@@ -464,7 +504,7 @@ function gameReaction() {
   const tap = (e) => {
     e.preventDefault();
     if (!ready) {
-      clearTimeout(signal); S.locked = false;
+      S.locked = false;
       fail("⚡ ¡Te adelantaste! Espera la señal"); return;
     }
     if (S.locked) return;
@@ -475,7 +515,7 @@ function gameReaction() {
   const key = (e) => { if (e.code === "Space" && !e.repeat) tap(e); };
   pad.addEventListener("pointerdown", tap);
   document.addEventListener("keydown", key);
-  S.cleanup = () => { clearTimeout(signal); document.removeEventListener("keydown", key); };
+  S.cleanup = () => document.removeEventListener("keydown", key);
 }
 function gameOrder() {
   const count = clamp(5 + Math.floor(S.level / 2), 5, 8);
@@ -493,7 +533,7 @@ function gameOrder() {
     $("orderCount").textContent = `Van ${step} / ${count}`;
     if (step >= count) win(140);
   }));
-  startTimer(baseTime() + 2);
+  startTimer(baseTime() + 2 + count * 0.3);
 }
 function gameTrueFalse() {
   const kind = pick(["math", "compare", "fact"]);
@@ -542,7 +582,7 @@ function gamePair() {
     btn.disabled = true; btn.classList.add("done"); sfx.tap(); buzz(10); found++;
     if (found >= 2) win(130);
   }));
-  startTimer(baseTime() + 2);
+  startTimer(baseTime() + 2 + cards.length * 0.18);
 }
 function gameRhythm() {
   const beats = clamp(3 + Math.floor(S.level / 2), 3, 8);
@@ -552,12 +592,12 @@ function gameRhythm() {
     <button class="action-btn" id="beatBtn" disabled>TOCA EL RITMO</button>`;
   S.locked = true; // sin temporizador mientras suena
   const drum = $("drum");
-  for (let i = 0; i < beats; i++) setTimeout(() => {
+  for (let i = 0; i < beats; i++) delay(() => {
     if (!S.playing) return;
     drum.classList.remove("pulse"); void drum.offsetWidth; drum.classList.add("pulse");
     beep(420 + i * 60, .16, "sine", .2); buzz(35);
   }, 500 + i * 520);
-  setTimeout(() => {
+  delay(() => {
     if (!S.playing) return;
     $("cardTitle").textContent = `¡Repite los ${beats} golpes!`;
     let taps = 0;
@@ -575,7 +615,7 @@ function gameRhythm() {
     document.addEventListener("keydown", key);
     S.cleanup = () => document.removeEventListener("keydown", key);
     S.locked = false; hud();
-    startTimer(baseTime() + 1);
+    startTimer(baseTime() + 1 + beats * 0.4);
   }, 500 + beats * 520 + 300);
 }
 function gameSafe() {
@@ -585,7 +625,7 @@ function gameSafe() {
     `<button data-safe="${i === safeIdx}">${i === safeIdx ? "🟢" : "💣"}</button>`).join("")}</div>`;
   area.querySelectorAll("button").forEach(btn => btn.addEventListener("pointerdown", () =>
     btn.dataset.safe === "true" ? win(120) : fail("💥 ¡Boom! Esa era una bomba")));
-  startTimer(clamp(baseTime() - 2, 2.6, 7.5));
+  startTimer(clamp(baseTime() - 1.5, 3.4, 7.5));
 }
 function gameWord() {
   const words = [
@@ -596,7 +636,7 @@ function gameWord() {
   const [word, emoji] = pick(words);
   const idx = 1 + rand(word.length - 2);
   const letter = word[idx];
-  const wrong = shuffle("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").filter(c => c !== letter)).slice(0, 2);
+  const wrong = shuffle("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").filter(c => !word.includes(c))).slice(0, 2);
   const opts = shuffle([letter, ...wrong]);
   const shown = word.split("").map((c, i) => i === idx ? "_" : c).join(" ");
   const area = setCard("🔤 PALABRA", `Completa: ${shown}`, `${emoji} ¿Qué letra falta?`);
@@ -631,12 +671,16 @@ function gameOsu() {
   const area = setCard("🎵 OSU!", "¡Clic en los círculos en orden!", "1, 2, 3… antes de que se cierre el anillo");
   area.innerHTML = `<div class="count-badge" id="osuCount">Círculo 1 / ${total}</div><div class="arena" id="arena"></div>`;
   const arena = $("arena");
+  // Posiciones en cuadrícula con jitter: antes un círculo podía tapar al siguiente
+  // y el clic caía en el equivocado aunque apuntaras bien.
+  const spots = shuffle(Array.from({ length: 12 }, (_, i) => i)).slice(0, total);
   for (let n = 1; n <= total; n++) {
     const b = document.createElement("button");
     b.className = "osu-circle" + (n === 1 ? " next" : "");
     b.dataset.n = n;
-    b.style.left = (12 + rand(76)) + "%";
-    b.style.top = (14 + rand(72)) + "%";
+    const spot = spots[n - 1];
+    b.style.left = (16 + (spot % 3) * 34 + rand(9) - 4) + "%";
+    b.style.top = (15 + Math.floor(spot / 3) * 24 + rand(7) - 3) + "%";
     b.innerHTML = `${n}<span class="ring"></span>`;
     b.setAttribute("aria-label", "Círculo " + n);
     b.addEventListener("pointerdown", (e) => {
@@ -650,7 +694,7 @@ function gameOsu() {
     });
     arena.appendChild(b);
   }
-  startTimer(baseTime() + 3);
+  startTimer(baseTime() + 3 + total * 0.25);
 }
 function gameAim() {
   const need = clamp(5 + Math.floor(S.level / 2), 5, 12);
@@ -683,7 +727,7 @@ function gameAim() {
     if (misses >= 3) fail("🎯 ¡Demasiados fallos de puntería!");
   });
   spawn();
-  startTimer(baseTime() + 3);
+  startTimer(baseTime() + 3 + need * 0.3);
 }
 function gameKeys() {
   const pool = [
@@ -715,12 +759,13 @@ function gameKeys() {
     press(i === step ? seq[step].k : "__wrong__");
   }));
   const key = (e) => {
+    if (isTyping(e)) return;
     const k = e.key.toLowerCase();
     if (pool.some(p => p.k === k)) { e.preventDefault(); press(k); }
   };
   document.addEventListener("keydown", key);
   S.cleanup = () => document.removeEventListener("keydown", key);
-  startTimer(baseTime() + 2);
+  startTimer(baseTime() + 2 + len * 0.35);
 }
 
 /* ---------- Retos cerebrales (se desbloquean por nivel) ---------- */
@@ -749,7 +794,7 @@ function gameSequence() {
   const area = setCard("🔢 PATRÓN", `${seq.join(" · ")} · ?`, "Descubre la regla… ¿qué sigue?");
   area.innerHTML = `<div class="big-emoji">🧩</div>` + optGrid(numOptions(ans, Math.max(3, Math.round(ans * .15))));
   bindOptions(area, (el) => Number(el.dataset.v) === ans, `🔢 Seguía el ${ans}`, 150);
-  startTimer(baseTime() + 2.5);
+  startTimer(Math.max(baseTime() + 2.5, 5.5));
 }
 function gameChain() {
   const big = 4 + S.level * 3;
@@ -763,7 +808,7 @@ function gameChain() {
   const area = setCard("⛓️ CADENA", `${expr} = ?`, "Paso a paso, sin calculadora 🧠");
   area.innerHTML = `<div class="big-emoji">🧮</div>` + optGrid(numOptions(ans, 5));
   bindOptions(area, (el) => Number(el.dataset.v) === ans, `⛓️ Era ${ans}`, 150);
-  startTimer(baseTime() + 2.5);
+  startTimer(Math.max(baseTime() + 2.5, 5.5));
 }
 function gameCount() {
   const pairs = [["⭐","🌟"],["🍎","🍏"],["🔵","🟣"],["🐶","🐺"],["🍩","🍪"],["❤️","🧡"]];
@@ -775,7 +820,7 @@ function gameCount() {
   area.innerHTML = `<div class="count-grid">${cells.map(e => `<span>${e}</span>`).join("")}</div>` +
     optGrid(numOptions(nTarget, 2));
   bindOptions(area, (el) => Number(el.dataset.v) === nTarget, `👀 Habían ${nTarget} ${target}`, 150);
-  startTimer(baseTime() + 3);
+  startTimer(Math.max(baseTime() + 3, 6));
 }
 function gameGridMemory() {
   const side = S.level >= 6 ? 4 : 3, total = side * side;
@@ -787,8 +832,7 @@ function gameGridMemory() {
     ${Array.from({ length: total }, (_, i) => `<button data-i="${i}" disabled aria-label="Casilla ${i + 1}"></button>`).join("")}</div>`;
   const cells = [...area.querySelectorAll(".pos-grid button")];
   S.locked = true;
-  const timers = [];
-  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+  const later = delay; // pausa congela la secuencia; cleanup cancela
   const stepMs = clamp(620 - S.level * 40, 340, 620);
   seq.forEach((cell, i) => later(() => {
     if (!S.playing) return;
@@ -809,9 +853,8 @@ function gameGridMemory() {
       if (step >= count) win(170);
     }));
     S.locked = false; hud();
-    startTimer(baseTime() + 3);
+    startTimer(baseTime() + 3 + count * 0.45);
   }, 500 + count * stepMs + 300);
-  S.cleanup = () => timers.forEach(clearTimeout);
 }
 function gameAnagram() {
   const words = [["FUTBOL","⚽"],["MUSICA","🎵"],["PLAYA","🏖️"],["PERRO","🐶"],["LIBRO","📚"],
@@ -837,12 +880,13 @@ function gameAnagram() {
   const tiles = [...area.querySelectorAll(".letter-tiles button")];
   tiles.forEach(btn => btn.addEventListener("pointerdown", () => press(btn)));
   const key = (e) => {
+    if (isTyping(e)) return;
     const btn = tiles.find(t => !t.disabled && t.dataset.l === e.key.toUpperCase());
     if (btn) press(btn);
   };
   document.addEventListener("keydown", key);
   S.cleanup = () => document.removeEventListener("keydown", key);
-  startTimer(baseTime() + 3);
+  startTimer(baseTime() + 3 + word.length * 0.35);
 }
 function gameCompare() {
   const mk = () => {
@@ -861,7 +905,7 @@ function gameCompare() {
     <button class="opt" data-v="right">${right.expr}<small>tecla 2</small></button></div>`;
   bindOptions(area, (el) => el.dataset.v === answer,
     `⚖️ ${left.expr} = ${left.val} · ${right.expr} = ${right.val}`, 160);
-  startTimer(baseTime() + 2);
+  startTimer(Math.max(baseTime() + 2, 5));
 }
 function gameLogic() {
   const cond = () => {
@@ -885,7 +929,7 @@ function gameLogic() {
     <button class="opt" data-v="false">❌ Falso<small>tecla 2</small></button></div>`;
   bindOptions(area, (el) => (el.dataset.v === "true") === answer,
     answer ? "🧠 ¡Era verdadero!" : "🧠 ¡Era falso!", 160);
-  startTimer(baseTime() + 2);
+  startTimer(Math.max(baseTime() + 2, 5));
 }
 
 function bindOptions(area, isRight, failMsg, points = 110) {
@@ -898,6 +942,7 @@ function bindOptions(area, isRight, failMsg, points = 110) {
     });
   });
   const key = (e) => {
+    if (isTyping(e)) return;
     const i = Number(e.key) - 1;
     if (btns[i] && !S.locked && !S.paused && !btns[i].disabled)
       isRight(btns[i]) ? win(points) : fail(failMsg);
@@ -911,7 +956,9 @@ function bindOptions(area, isRight, failMsg, points = 110) {
 function loadHistory() {
   const list = store.get(pkey("history"), undefined);
   if (Array.isArray(list)) return list;
-  if (accountId() === "guest") { // historial anterior a las cuentas = invitado
+  if (accountId().startsWith("guest")) { // historial anterior / del invitado sin nombre
+    const old = store.get("progress-guest-history", undefined);
+    if (Array.isArray(old)) return old;
     try { return JSON.parse(localStorage.getItem("racha-history") || "[]"); } catch { return []; }
   }
   return [];
@@ -948,8 +995,10 @@ function recordsHtml() {
 }
 function startGame() {
   if (access === "choose") { toast("👆 Primero inicia sesión o entra como invitado"); return; }
+  cleanup(); cancelAnimationFrame(S.raf);
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
     bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
+  S.bestAtStart = S.best;
   S.games++; progressSet("games", S.games); progressSet("lastPlayed", Date.now()); syncLeaderboard();
   shownScore = 0; unlockAudio(); sfx.good();
   $("overlay").classList.add("hidden");
@@ -958,8 +1007,11 @@ function startGame() {
   nextRound();
 }
 function gameOver() {
-  S.playing = false; cleanup(); cancelAnimationFrame(S.raf);
-  const isRecord = S.score > S.best;
+  S.playing = false; S.paused = false;
+  $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
+  $("pauseBtn").textContent = "⏸️";
+  cleanup(); cancelAnimationFrame(S.raf);
+  const isRecord = S.score > S.bestAtStart && S.score > 0; // S.best ya sube en vivo
   S.best = Math.max(S.best, S.score);
   S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
   S.bestLevel = Math.max(S.bestLevel, S.level);
@@ -990,8 +1042,8 @@ $("shieldBtn").addEventListener("click", () => {
 $("timeBtn").addEventListener("click", () =>
   spend(20, () => { S.deadline += 3000; S.duration += 3000; }, "⏳ +3 segundos"));
 $("skipBtn").addEventListener("click", () => {
-  if (!S.playing || S.locked) return;
-  spend(15, () => { S.locked = true; cancelAnimationFrame(S.raf); cleanup(); hud(); setTimeout(nextRound, 250); }, "⏭️ Saltado, sin perder vida");
+  if (!S.playing || S.locked || S.paused) return;
+  spend(15, () => { S.locked = true; cancelAnimationFrame(S.raf); cleanup(); hud(); delay(nextRound, 250); }, "⏭️ Saltado, sin perder vida");
 });
 $("likeBtn").addEventListener("click", () => {
   if (!S.playing || S.paused) return;
@@ -1031,14 +1083,16 @@ function setPaused(paused) {
   $("pauseOverlay").classList.toggle("hidden", !S.paused);
   document.body.classList.toggle("paused", S.paused);
   if (S.paused) { S.pauseLeft = Math.max(0, S.deadline - performance.now()); cancelAnimationFrame(S.raf); }
-  else if (!S.locked) startTimer((S.pauseLeft || S.duration) / 1000);
+  else if (!S.locked) startTimer(Math.max(0.3, (S.pauseLeft || S.duration) / 1000));
   hud();
 }
 $("pauseBtn").addEventListener("click", () => setPaused(!S.paused));
 $("resumeBtn").addEventListener("click", () => setPaused(false));
 $("startBtn").addEventListener("click", startGame);
 document.addEventListener("keydown", (e) => {
-  if (!S.playing && access !== "choose" && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); startGame(); }
+  if (isTyping(e)) return; // escribir tu nombre no debe arrancar el juego ni pausar
+  if (!S.playing && access !== "choose" && (e.code === "Space" || e.code === "Enter") &&
+      !$("overlay").classList.contains("hidden")) { e.preventDefault(); startGame(); }
   if (e.key.toLowerCase() === "p") { setPaused(!S.paused); return; }
   if (S.paused) return;
 });
@@ -1057,7 +1111,12 @@ function renderAuth() {
   if (access === "google" && profile) {
     $("profilePhoto").src = profile.picture || "";
     $("profilePhoto").style.display = profile.picture ? "" : "none";
-    $("profileName").textContent = profile.name || "Mi cuenta";
+    $("profileName").textContent = (profile.name || "Mi cuenta") + (isAdmin() ? " 🛡️ Admin" : "");
+  }
+  $("adminTab").classList.toggle("hidden", !isAdmin());
+  if (!isAdmin() && !$("panel-admin").classList.contains("hidden")) {
+    document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "home"));
+    ["home","profile","top","admin"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== "home"));
   }
   if (access === "guest") {
     $("guestNameLabel").textContent = guestName || "Invitado";
@@ -1067,11 +1126,13 @@ function renderAuth() {
     $("guestNameInput").value = guestName || "";
     initGoogleButton();
     document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "profile"));
-    ["home","profile","top"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== "profile"));
+    ["home","profile","top","admin"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== "profile"));
   }
 }
-function setAccess(next, nextProfile = null) {
-  saveProgress(); // guarda el progreso de la cuenta saliente
+function setAccess(next, nextProfile = null, saveOutgoing = true) {
+  // Guarda el progreso saliente, pero nunca desde "choose": ahí S no es de
+  // ninguna cuenta y pisaría el progreso guardado del invitado entrante.
+  if (saveOutgoing && access !== "choose") saveProgress();
   access = next; profile = nextProfile;
   store.set("access", access);
   if (profile) store.set("profile", profile); else store.remove("profile");
@@ -1081,21 +1142,29 @@ function setAccess(next, nextProfile = null) {
 function enterGuest(name) {
   const clean = (name || "").trim().slice(0, 24);
   if (clean && clean !== guestName) {
-    saveProgress();
+    if (access !== "choose") saveProgress();
     const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
     guestName = clean; store.set("guestName", guestName);
     access = "guest";
-    if (progressGet("best", 0) === 0 && prev.best > 0) { Object.assign(S, prev); saveProgress(); }
-  } else if (clean) { guestName = clean; store.set("guestName", guestName); }
-  setAccess("guest");
+    // Solo hereda el progreso anterior si ese nombre no tenía progreso propio;
+    // si ya tenía, se respeta el suyo (antes setAccess lo sobrescribía).
+    if (progressGet("best", 0) === 0 && progressGet("games", 0) === 0 && prev.best > 0) {
+      Object.assign(S, prev); saveProgress();
+    }
+    setAccess("guest", null, false);
+  } else {
+    if (clean) { guestName = clean; store.set("guestName", guestName); }
+    setAccess("guest");
+  }
   toast("👤 Jugando como " + (guestName || "invitado"));
   syncLeaderboard();
 }
 $("guestBtn").addEventListener("click", () => enterGuest($("guestNameInput").value));
 $("guestNameSave").addEventListener("click", () => { enterGuest($("guestNameEdit").value); toast("✅ Nombre guardado: " + (guestName || "Invitado")); });
 $("guestLoginBtn").addEventListener("click", () => setAccess("choose"));
-$("signOutBtn").addEventListener("click", () => {
+$("signOutBtn").addEventListener("click", async () => {
   googleCredential = null;
+  try { const fb = await firebaseReady(); if (fb) await fb.authMod.signOut(fb.auth); } catch {}
   try { window.google?.accounts?.id?.disableAutoSelect(); } catch {}
   setAccess("choose");
   toast("Sesión cerrada");
@@ -1159,7 +1228,15 @@ function firebaseReady() {
 }
 async function firebaseUser() {
   const fb = await firebaseReady(); if (!fb) return null;
-  if (fb.auth.currentUser) return { fb, user: fb.auth.currentUser };
+  const current = fb.auth.currentUser;
+  // La sesión Firebase debe coincidir con el acceso actual: si quedó la
+  // anónima de invitado y entras con Google (o al revés), el progreso se
+  // escribía en el uid equivocado y se cruzaban las cuentas.
+  if (current && ((access === "guest" && current.isAnonymous) ||
+                  (access === "google" && !current.isAnonymous))) {
+    return { fb, user: current };
+  }
+  if (current) { try { await fb.authMod.signOut(fb.auth); } catch {} }
   if (!googleCredential) {
     if (access === "guest") {
       const { user } = await fb.authMod.signInAnonymously(fb.auth);
@@ -1171,11 +1248,12 @@ async function firebaseUser() {
   const { user } = await fb.authMod.signInWithCredential(fb.auth, cred);
   return { fb, user };
 }
-let leaderboardCache = null;
+let leaderboardCache = null, leaderboardToken = 0;
 async function renderLeaderboard() {
+  const token = ++leaderboardToken;
   const box = $("leaderboard");
   const localRow = S.best > 0
-    ? `<li class="me"><span>${access === "google" && profile ? esc(profile.name || "Tú") : "Tú (invitado)"}</span><b>${S.best} pts</b></li>` : "";
+    ? `<li class="me"><span>${esc(access === "google" && profile ? (profile.name || "Tú") : (guestName || "Invitado"))} (tú)</span><b>${S.best} pts</b></li>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
     box.innerHTML = `<h3>🌎 Top global</h3>
       ${localRow ? `<ol>${localRow}</ol>` : ""}
@@ -1188,6 +1266,7 @@ async function renderLeaderboard() {
     const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
       fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(10));
     const snap = await fb.fsMod.getDocs(q);
+    if (token !== leaderboardToken) return; // una carga más nueva ya ganó
     leaderboardCache = snap.docs.map((d) => d.data());
     const myName = access === "google" && profile ? (profile.name || "Tú") : (guestName || "Invitado");
     if (S.best > 0 && !leaderboardCache.some((r) => r.name === myName && Number(r.best) >= S.best)) {
@@ -1244,7 +1323,7 @@ async function loadCloudProgress() {
   } catch { /* sin red: sigue el progreso local */ }
 }
 async function syncLeaderboard() {
-  if (!window.RACHA_FIREBASE_CONFIG || access === "choose" || S.best <= 0) return;
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return;
   try {
     const session = await firebaseUser();
     if (!session?.user) return; // sin credencial fresca no se sube nada
@@ -1252,15 +1331,22 @@ async function syncLeaderboard() {
     const ref = fb.fsMod.doc(fb.db, "leaderboard", user.uid);
     const prev = await fb.fsMod.getDoc(ref);
     const prevBest = prev.exists() ? (prev.data().best || 0) : 0;
-    await fb.fsMod.setDoc(ref, {
-      name: (access === "google" && profile?.name) || guestName || user.displayName || "Invitado",
-      photo: (access === "google" && profile?.picture) || user.photoURL || "",
-      best: Math.max(prevBest, S.best), streak: S.bestStreak, level: S.bestLevel, games: S.games, lastPlayed: store.get(pkey("lastPlayed"), null),
-      updatedAt: fb.fsMod.serverTimestamp()
-    }, { merge: true });
-    // Progreso completo guardado en la nube por usuario (Google o invitado)
+    const accountType = access === "google" ? "google" : "guest";
+    const displayName = (access === "google" && profile?.name) || guestName || user.displayName || "Invitado";
+    if (Math.max(prevBest, S.best) > 0) {
+      await fb.fsMod.setDoc(ref, {
+        name: displayName, accountType,
+        photo: (access === "google" && profile?.picture) || user.photoURL || "",
+        best: Math.max(prevBest, S.best), streak: S.bestStreak, level: S.bestLevel, games: S.games, lastPlayed: store.get(pkey("lastPlayed"), null),
+        updatedAt: fb.fsMod.serverTimestamp()
+      }, { merge: true });
+    }
+    // Progreso completo en la nube por usuario (Google o invitado), aunque
+    // aún no tenga récord: así el admin ve a todos los que ya jugaron.
     await fb.fsMod.setDoc(fb.fsMod.doc(fb.db, "users", user.uid), {
-      name: (access === "google" && profile?.name) || guestName || "Invitado",
+      name: displayName, accountType,
+      email: access === "google" ? (profile?.email || user.email || "") : "",
+      guestName: access === "guest" ? guestName : "",
       photo: (access === "google" && profile?.picture) || "",
       progress: { coins:S.coins, best:Math.max(prevBest,S.best), bestStreak:S.bestStreak,
         bestLevel:S.bestLevel, games:S.games, lastPlayed:store.get(pkey("lastPlayed"), null) },
@@ -1270,10 +1356,132 @@ async function syncLeaderboard() {
   } catch { /* sin red o sin permisos: el juego sigue igual */ }
 }
 
+
+/* ---------- Panel Admin (solo la cuenta de Jaret) ----------
+   Lee leaderboard (pública) y users (progreso completo). Si las reglas de
+   Firestore aún no dejan al admin leer users, degrada a leaderboard con aviso. */
+let adminPlayers = [], adminLoaded = false, adminNote = "";
+const tsOf = (v) => !v ? 0 : (typeof v === "number" ? v :
+  (v.toDate ? v.toDate().getTime() : (v.seconds ? v.seconds * 1000 : 0)));
+const fmtDate = (ts) => ts ? new Date(ts).toLocaleString("es-MX",
+  { day:"numeric", month:"short", year:"numeric", hour:"numeric", minute:"2-digit" }) : "—";
+function normalizePlayer(uid, lb, us) {
+  const prog = (us && us.progress) || {};
+  const num = (...vals) => Math.max(0, ...vals.map(v => Number(v) || 0));
+  return {
+    uid,
+    name: (us && us.name) || (lb && lb.name) || "Jugador",
+    photo: (us && us.photo) || (lb && lb.photo) || "",
+    email: (us && us.email) || "",
+    guestName: (us && us.guestName) || "",
+    accountType: (us && us.accountType) || (lb && lb.accountType) ||
+      ((us && us.email) ? "google" : ((lb && lb.photo) ? "google" : "guest")),
+    best: num(prog.best, lb && lb.best),
+    streak: num(prog.bestStreak, lb && lb.streak),
+    level: Math.max(1, num(prog.bestLevel, lb && lb.level)),
+    games: num(prog.games, lb && lb.games),
+    coins: (us && prog.coins != null) ? Number(prog.coins) || 0 : null,
+    lastPlayed: Math.max(tsOf(prog.lastPlayed), tsOf(lb && lb.lastPlayed)),
+    updatedAt: Math.max(tsOf(us && us.updatedAt), tsOf(lb && lb.updatedAt)),
+    hasCloud: !!us
+  };
+}
+async function renderAdmin(force = false) {
+  if (!isAdmin()) return;
+  const list = $("adminList"), note = $("adminNote");
+  if (!window.RACHA_FIREBASE_CONFIG) {
+    note.textContent = "⚠️ Firebase no está conectado en config.js.";
+    list.innerHTML = ""; return;
+  }
+  if (adminLoaded && !force) { drawAdminList(); return; }
+  note.textContent = "Cargando jugadores…";
+  try {
+    const fb = await firebaseReady();
+    const byUid = new Map();
+    const lbSnap = await fb.fsMod.getDocs(fb.fsMod.collection(fb.db, "leaderboard"));
+    lbSnap.docs.forEach(d => byUid.set(d.id, { lb: d.data(), us: null }));
+    adminNote = "";
+    try {
+      const usSnap = await fb.fsMod.getDocs(fb.fsMod.collection(fb.db, "users"));
+      usSnap.docs.forEach(d => {
+        const cur = byUid.get(d.id) || { lb: null, us: null };
+        cur.us = d.data(); byUid.set(d.id, cur);
+      });
+    } catch (err) {
+      // Sin permiso para leer users todavía: se muestra leaderboard y se avisa.
+      adminNote = "ℹ️ Aún no puedo leer la colección users (permisos de Firestore): " +
+        "muestro los datos del top global. Al dar permiso de lectura al admin, " +
+        "aquí aparecerán también monedas, correo y progreso completo.";
+    }
+    // users también guarda perfiles de RESPAWN: solo cuentan como jugadores
+    // los que tienen progreso del juego o marca en el top.
+    adminPlayers = [...byUid.entries()]
+      .filter(([, v]) => v.lb || (v.us && v.us.progress))
+      .map(([uid, v]) => normalizePlayer(uid, v.lb, v.us));
+    adminLoaded = true;
+    drawAdminList();
+  } catch (err) {
+    note.textContent = "⚠️ No se pudieron cargar los jugadores. Revisa tu conexión e inicia sesión de nuevo con Google si hace falta.";
+    list.innerHTML = "";
+  }
+}
+function drawAdminList() {
+  if (!isAdmin()) return;
+  const q = ($("adminSearch").value || "").trim().toLowerCase();
+  const sort = $("adminSort").value;
+  const key = { best: p => p.best, games: p => p.games, recent: p => Math.max(p.lastPlayed, p.updatedAt),
+                level: p => p.level, coins: p => p.coins || 0 }[sort] || (p => p.best);
+  const rows = adminPlayers
+    .filter(p => !q || p.name.toLowerCase().includes(q) || p.email.toLowerCase().includes(q) ||
+                 p.guestName.toLowerCase().includes(q))
+    .sort((a, b) => key(b) - key(a));
+  const google = adminPlayers.filter(p => p.accountType === "google").length;
+  $("adminSummary").textContent =
+    `${adminPlayers.length} jugadores · ${google} con Google · ${adminPlayers.length - google} invitados`;
+  $("adminNote").textContent = adminNote;
+  $("adminList").innerHTML = rows.length ? rows.map(p =>
+    `<button type="button" class="admin-row" data-uid="${esc(p.uid)}">` +
+    (p.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`) +
+    `<span class="admin-meta"><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️" : ""}</strong>` +
+    `<small>${p.accountType === "google" ? "🔵 Google" : "👤 Invitado"} · 🎮 ${p.games} · Nv. máx. ${p.level}` +
+    `${p.coins != null ? ` · 🪙 ${p.coins}` : ""} · 🕐 ${fmtDate(p.lastPlayed || p.updatedAt)}</small></span>` +
+    `<b>${p.best} pts</b></button>`).join("")
+    : `<p class="empty">Ningún jugador coincide con la búsqueda.</p>`;
+  $("adminList").querySelectorAll(".admin-row").forEach(row =>
+    row.addEventListener("click", () =>
+      showAdminDetail(adminPlayers.find(p => p.uid === row.dataset.uid))));
+}
+function showAdminDetail(p) {
+  if (!p) return;
+  const card = $("adminDetail");
+  card.innerHTML =
+    `<div class="player-head">${p.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+    `<div><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️ Admin" : ""}</strong>` +
+    `<div class="admin-sub">${p.accountType === "google" ? "🔵 Cuenta Google" : "👤 Invitado"}` +
+    `${p.email ? ` · ${esc(p.email)}` : ""}${p.guestName ? ` · usuario: ${esc(p.guestName)}` : ""}</div></div></div>` +
+    `<div class="profile-stats">` +
+    `<div><span>🏆 Récord</span><b>${p.best} pts</b></div>` +
+    `<div><span>🔥 Mejor racha</span><b>${p.streak}</b></div>` +
+    `<div><span>⬆️ Nivel máximo</span><b>Nv. ${p.level}</b></div>` +
+    `<div><span>🎮 Partidas</span><b>${p.games}</b></div>` +
+    `<div><span>🪙 Monedas</span><b>${p.coins != null ? p.coins : "—"}</b></div>` +
+    `<div><span>☁️ Progreso en nube</span><b>${p.hasCloud ? "Sí" : "Solo top"}</b></div>` +
+    `<div><span>🕐 Última vez que jugó</span><b>${fmtDate(p.lastPlayed)}</b></div>` +
+    `<div><span>🔄 Última sincronización</span><b>${fmtDate(p.updatedAt)}</b></div>` +
+    `</div><div class="admin-uid">ID: ${esc(p.uid)}</div>`;
+  card.classList.remove("hidden");
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+$("adminSearch").addEventListener("input", drawAdminList);
+$("adminSort").addEventListener("change", drawAdminList);
+$("adminRefresh").addEventListener("click", () => renderAdmin(true));
+
 document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("click", () => {
+  if (btn.dataset.tab === "admin" && !isAdmin()) return;
   document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b === btn));
-  ["home","profile","top"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== btn.dataset.tab));
+  ["home","profile","top","admin"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== btn.dataset.tab));
   if (btn.dataset.tab === "top") renderLeaderboard();
+  if (btn.dataset.tab === "admin") renderAdmin();
 }));
 applyMode();
 renderStart();
