@@ -105,3 +105,12 @@ body{display:flex;justify-content:center}
 html, body, #app, .card, button { touch-action: none; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 * { -webkit-tap-highlight-color: transparent; }
+
+/* Pausa real: bloquea todo el juego */
+.pause-overlay{position:absolute;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(5,5,12,.78);backdrop-filter:blur(6px);border-radius:26px}
+.pause-overlay.hidden{display:none}
+.pause-box{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;color:#fff}
+.pause-icon{font-size:3.4rem}
+.pause-box strong{font-size:1.8rem;letter-spacing:.08em;text-transform:uppercase}
+.pause-box span{color:rgba(255,255,255,.75)}
+body.paused .card *, body.paused .side-actions *{animation-play-state:paused !important}

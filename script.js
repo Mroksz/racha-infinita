@@ -123,7 +123,7 @@ function setCard(tag, title, hint) {
   return $("playArea");
 }
 function win(points = 100) {
-  if (S.locked) return; S.locked = true;
+  if (S.locked || S.paused) return; S.locked = true;
   cancelAnimationFrame(S.raf); cleanup();
   const gained = Math.round((points + timeLeftFrac() * 60) * combo());
   S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
@@ -143,6 +143,7 @@ function win(points = 100) {
   setTimeout(nextRound, 620);
 }
 function fail(msg) {
+  if (S.paused) return;
   if (S.locked) return; S.locked = true;
   cancelAnimationFrame(S.raf); cleanup();
   $("card").classList.add("bad");
@@ -544,7 +545,7 @@ function startGame() {
     bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
   S.games++; store.set("games", S.games);
   $("overlay").classList.add("hidden");
-  $("pauseBtn").textContent = "⏸️";
+  $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   hud(); toast("🔥 ¡Mantén la racha!");
   nextRound();
 }
@@ -589,13 +590,17 @@ $("soundBtn").addEventListener("click", () => {
   S.sound = !S.sound; store.set("sound", S.sound); hud();
   if (S.sound) sfx.tap();
 });
-$("pauseBtn").addEventListener("click", () => {
-  if (!S.playing) return;
-  S.paused = !S.paused;
+function setPaused(paused) {
+  if (!S.playing || S.paused === paused) return;
+  S.paused = paused;
   $("pauseBtn").textContent = S.paused ? "▶️" : "⏸️";
-  if (S.paused) { S.pauseLeft = S.deadline - performance.now(); cancelAnimationFrame(S.raf); toast("⏸️ Pausa"); }
-  else { S.deadline = performance.now() + (S.pauseLeft || S.duration); if (!S.locked) startTimer((S.pauseLeft || S.duration) / 1000); }
-});
+  $("pauseOverlay").classList.toggle("hidden", !S.paused);
+  document.body.classList.toggle("paused", S.paused);
+  if (S.paused) { S.pauseLeft = Math.max(0, S.deadline - performance.now()); cancelAnimationFrame(S.raf); }
+  else if (!S.locked) startTimer((S.pauseLeft || S.duration) / 1000);
+}
+$("pauseBtn").addEventListener("click", () => setPaused(!S.paused));
+$("resumeBtn").addEventListener("click", () => setPaused(false));
 $("startBtn").addEventListener("click", startGame);
 $("shareBtn").addEventListener("click", async () => {
   const text = `🔥 Hice ${S.score} puntos en Racha Infinita (racha 🔥${S.bestStreakRun}, nivel ${S.level}). ¿Me superas?`;
@@ -604,7 +609,8 @@ $("shareBtn").addEventListener("click", async () => {
 });
 document.addEventListener("keydown", (e) => {
   if (!S.playing && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); startGame(); }
-  if (e.key.toLowerCase() === "p") $("pauseBtn").click();
+  if (e.key.toLowerCase() === "p") { setPaused(!S.paused); return; }
+  if (S.paused) return;
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && S.playing && !S.paused) $("pauseBtn").click();
