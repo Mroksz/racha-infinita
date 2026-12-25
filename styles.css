@@ -114,3 +114,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .pause-box strong{font-size:1.8rem;letter-spacing:.08em;text-transform:uppercase}
 .pause-box span{color:rgba(255,255,255,.75)}
 body.paused .card *, body.paused .side-actions *{animation-play-state:paused !important}
+
+/* Récord e historial en la pantalla de inicio */
+.best-score{margin:14px 0 4px;font-size:1.05rem;color:rgba(255,255,255,.85)}
+.best-score b{display:block;font-size:2.6rem;line-height:1.1;color:#fbbf24}
+.history{margin-top:12px;text-align:left}
+.history h3{margin:0 0 6px;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.6)}
+.history ol{margin:0;padding-left:22px;color:rgba(255,255,255,.85);font-size:.92rem;line-height:1.55}
+.history .empty{color:rgba(255,255,255,.55);font-size:.9rem}

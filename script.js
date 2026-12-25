@@ -536,6 +536,23 @@ function bindOptions(area, isRight, failMsg) {
 }
 
 /* ---------- Inicio / fin / poderes ---------- */
+/* Pequeña base local: historial de partidas guardado en el navegador */
+function loadHistory() { try { return JSON.parse(localStorage.getItem("racha-history") || "[]"); } catch { return []; } }
+function saveHistory(entry) {
+  const list = loadHistory(); list.unshift(entry);
+  try { localStorage.setItem("racha-history", JSON.stringify(list.slice(0, 10))); } catch {}
+  return list;
+}
+function renderStart() {
+  $("bestScore").innerHTML = S.best > 0
+    ? `🏆 Tu máximo de puntos<b>${S.best}</b>`
+    : `🏆 Tu máximo de puntos<b>—</b><span style="font-size:.9rem">Aún no juegas. ¡A poner la primera marca!</span>`;
+  const list = loadHistory();
+  $("history").innerHTML = "<h3>Últimas partidas</h3>" + (list.length
+    ? "<ol>" + list.slice(0, 5).map((g) => `<li><b>${g.score} pts</b> · 🔥${g.streak} · Nv. ${g.level} · ${g.date}</li>`).join("") + "</ol>"
+    : '<p class="empty">Todavía no hay partidas guardadas.</p>');
+  $("records").innerHTML = recordsHtml();
+}
 function recordsHtml() {
   return `<span>Récord<b>${S.best}</b></span><span>Mejor racha<b>🔥 ${S.bestStreak}</b></span>
           <span>Nivel máx.<b>${S.bestLevel}</b></span><span>Partidas<b>${S.games}</b></span>`;
@@ -556,12 +573,14 @@ function gameOver() {
   S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
   S.bestLevel = Math.max(S.bestLevel, S.level);
   store.set("best", S.best); store.set("bestStreak", S.bestStreak); store.set("bestLevel", S.bestLevel);
+  saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level,
+    date: new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" }) });
   sfx.over(); buzz([120, 60, 200]);
   $("overlayTitle").textContent = isRecord ? "🏆 ¡Nuevo récord!" : "💀 Fin de la racha";
   $("overlayText").innerHTML =
     `Hiciste <b>${S.score} puntos</b> · racha de 🔥${S.bestStreakRun} · nivel ${S.level} · ${S.round} retos.` +
     (isRecord ? "<br>¡Tu mejor marca hasta ahora!" : `<br>Tu récord es ${S.best}. ¿Otra vez?`);
-  $("records").innerHTML = recordsHtml();
+  renderStart();
   $("startBtn").textContent = "🔁 Otra vez";
   $("shareBtn").classList.remove("hidden");
   $("overlay").classList.remove("hidden");
@@ -615,5 +634,5 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && S.playing && !S.paused) $("pauseBtn").click();
 });
-$("records").innerHTML = recordsHtml();
+renderStart();
 hud();
