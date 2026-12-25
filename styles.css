@@ -211,3 +211,10 @@ body.pc .sheet{border-radius:28px}
 .player-card{margin-top:12px;padding:16px;border:1px solid rgba(251,191,36,.45);border-radius:20px;background:rgba(251,191,36,.07);text-align:left}
 .player-head{display:flex;align-items:center;gap:12px;font-size:1.2rem}
 .player-head img{width:52px;height:52px;border-radius:50%;object-fit:cover}
+
+.name-input{width:100%;margin-top:10px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;border-radius:14px;padding:13px 16px;font-size:1rem;text-align:center;outline:none}
+.name-input:focus{border-color:var(--cyan)}
+.name-input::placeholder{color:var(--muted)}
+#authGuest{flex-wrap:wrap}
+.guest-name-row{display:flex;gap:8px;width:100%}
+.guest-name-row .name-input{margin-top:0;flex:1;text-align:left}

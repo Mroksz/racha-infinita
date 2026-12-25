@@ -31,15 +31,17 @@ const store = {
 const GOOGLE_CLIENT_ID = "842445496017-dlvf3adtqjch8gm1domqkjgdee4vkhuk.apps.googleusercontent.com";
 let profile = store.get("profile", null);           // {name,email,picture} | null
 let access = profile ? "google" : store.get("access", "choose"); // choose|guest|google
+let guestName = store.get("guestName", "");
 let googleCredential = null; // solo en memoria, para Firebase Auth; nunca se guarda
 const accountId = () => (access === "google" && profile?.email)
-  ? "user-" + profile.email.toLowerCase() : "guest";
+  ? "user-" + profile.email.toLowerCase()
+  : (guestName ? "guest-" + guestName.toLowerCase() : "guest");
 const pkey = (k) => "progress-" + accountId() + "-" + k;
 function progressGet(k, d) {
   const v = store.get(pkey(k), undefined);
   if (v !== undefined) return v;
   // Migración: el progreso viejo sin cuentas pasa a ser del invitado.
-  return accountId() === "guest" ? store.get(k, d) : d;
+  return accountId().startsWith("guest") ? (store.get("progress-guest-" + k, undefined) ?? store.get(k, d)) : d;
 }
 const progressSet = (k, v) => store.set(pkey(k), v);
 const esc = (t = "") => String(t).replace(/[&<>"']/g, (c) =>
@@ -744,7 +746,6 @@ function gameOver() {
   renderStart();
   syncLeaderboard();
   $("startBtn").textContent = "🔁 Otra vez";
-  $("shareBtn").classList.remove("hidden");
   $("overlay").classList.remove("hidden");
   hud();
 }
@@ -789,11 +790,6 @@ function setPaused(paused) {
 $("pauseBtn").addEventListener("click", () => setPaused(!S.paused));
 $("resumeBtn").addEventListener("click", () => setPaused(false));
 $("startBtn").addEventListener("click", startGame);
-$("shareBtn").addEventListener("click", async () => {
-  const text = `🔥 Hice ${S.score} puntos en Racha Infinita (racha 🔥${S.bestStreakRun}, nivel ${S.level}). ¿Me superas?`;
-  try { await navigator.clipboard.writeText(text); toast("📋 ¡Marca copiada!"); }
-  catch { toast(text); }
-});
 document.addEventListener("keydown", (e) => {
   if (!S.playing && access !== "choose" && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); startGame(); }
   if (e.key.toLowerCase() === "p") { setPaused(!S.paused); return; }
@@ -816,7 +812,12 @@ function renderAuth() {
     $("profilePhoto").style.display = profile.picture ? "" : "none";
     $("profileName").textContent = profile.name || "Mi cuenta";
   }
+  if (access === "guest") {
+    $("guestNameLabel").textContent = guestName || "Invitado";
+    $("guestNameEdit").value = guestName || "";
+  }
   if (access === "choose") {
+    $("guestNameInput").value = guestName || "";
     initGoogleButton();
     document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "profile"));
     ["home","profile","top"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== "profile"));
@@ -830,7 +831,21 @@ function setAccess(next, nextProfile = null) {
   loadProgress();
   renderStart(); hud();
 }
-$("guestBtn").addEventListener("click", () => { setAccess("guest"); toast("👤 Jugando como invitado"); syncLeaderboard(); });
+function enterGuest(name) {
+  const clean = (name || "").trim().slice(0, 24);
+  if (clean && clean !== guestName) {
+    saveProgress();
+    const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
+    guestName = clean; store.set("guestName", guestName);
+    access = "guest";
+    if (progressGet("best", 0) === 0 && prev.best > 0) { Object.assign(S, prev); saveProgress(); }
+  } else if (clean) { guestName = clean; store.set("guestName", guestName); }
+  setAccess("guest");
+  toast("👤 Jugando como " + (guestName || "invitado"));
+  syncLeaderboard();
+}
+$("guestBtn").addEventListener("click", () => enterGuest($("guestNameInput").value));
+$("guestNameSave").addEventListener("click", () => { enterGuest($("guestNameEdit").value); toast("✅ Nombre guardado: " + (guestName || "Invitado")); });
 $("guestLoginBtn").addEventListener("click", () => setAccess("choose"));
 $("signOutBtn").addEventListener("click", () => {
   googleCredential = null;
@@ -927,7 +942,7 @@ async function renderLeaderboard() {
       fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(10));
     const snap = await fb.fsMod.getDocs(q);
     leaderboardCache = snap.docs.map((d) => d.data());
-    const myName = access === "google" && profile ? (profile.name || "Tú") : "Invitado";
+    const myName = access === "google" && profile ? (profile.name || "Tú") : (guestName || "Invitado");
     if (S.best > 0 && !leaderboardCache.some((r) => r.name === myName && Number(r.best) >= S.best)) {
       leaderboardCache.push({ name: myName + " (tú)", photo: access === "google" && profile ? profile.picture : "", best: S.best });
       leaderboardCache.sort((a, b) => (Number(b.best) || 0) - (Number(a.best) || 0));
@@ -970,9 +985,17 @@ async function syncLeaderboard() {
     const prev = await fb.fsMod.getDoc(ref);
     const prevBest = prev.exists() ? (prev.data().best || 0) : 0;
     await fb.fsMod.setDoc(ref, {
-      name: (access === "google" && profile?.name) || user.displayName || "Invitado",
+      name: (access === "google" && profile?.name) || guestName || user.displayName || "Invitado",
       photo: (access === "google" && profile?.picture) || user.photoURL || "",
       best: Math.max(prevBest, S.best), streak: S.bestStreak, level: S.bestLevel, games: S.games, lastPlayed: store.get(pkey("lastPlayed"), null),
+      updatedAt: fb.fsMod.serverTimestamp()
+    }, { merge: true });
+    // Progreso completo guardado en la nube por usuario (Google o invitado)
+    await fb.fsMod.setDoc(fb.fsMod.doc(fb.db, "users", user.uid), {
+      name: (access === "google" && profile?.name) || guestName || "Invitado",
+      photo: (access === "google" && profile?.picture) || "",
+      progress: { coins:S.coins, best:Math.max(prevBest,S.best), bestStreak:S.bestStreak,
+        bestLevel:S.bestLevel, games:S.games, lastPlayed:store.get(pkey("lastPlayed"), null) },
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
     renderLeaderboard();
