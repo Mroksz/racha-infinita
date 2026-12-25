@@ -147,7 +147,9 @@ function hud() {
   $("streak").textContent = S.streak;
   $("best").textContent = Math.max(S.best, S.score);
   $("xpFill").style.width = (S.xp % 5) * 20 + "%";
-  $("comboLabel").textContent = "Combo x" + combo();
+  $("comboLabel").textContent = "🔥 Combo x" + combo();
+  $("comboLabel").dataset.fire = combo();
+  document.body.dataset.combo = combo();
   $("roundLabel").textContent = "Reto " + S.round;
   $("likes").textContent = (S.likes % 10) + "/10";
   $("soundBtn").innerHTML = S.sound
@@ -1281,10 +1283,17 @@ async function renderLeaderboard() {
       leaderboardCache.sort((a, b) => (Number(b.best) || 0) - (Number(a.best) || 0));
       leaderboardCache = leaderboardCache.slice(0, 10);
     }
+    const rowHtml = (r, i) =>
+      `<li class="top-row rank-${i + 1}" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+      `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`;
+    const podium = leaderboardCache.slice(0, 3).map((r, i) =>
+      `<div class="podium-slot podium-${i + 1} top-row" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas">` +
+      `<span class="podium-medal">${["🥇","🥈","🥉"][i]}</span>` +
+      (r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`) +
+      `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b><span class="podium-base">${i + 1}</span></div>`).join("");
     box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
-      ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
-          `<li class="top-row" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
-          `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
+      ? `<div class="podium">${podium}</div>` +
+        (leaderboardCache.length > 3 ? "<ol class=\"top-list\">" + leaderboardCache.slice(3).map((r, j) => rowHtml(r, j + 3)).join("") + "</ol>" : "")
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
     box.querySelectorAll(".top-row").forEach((row) => row.addEventListener("click", () => showPlayer(leaderboardCache[Number(row.dataset.i)])));
   } catch {

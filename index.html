@@ -13,10 +13,15 @@
 <meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=20261225-6">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;900&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css?v=20261225-7">
 </head>
 <body>
 <div class="phone" id="phone">
+  <div class="bg-fx" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="bg-grid" aria-hidden="true"></div>
   <header class="hud">
     <div class="brand"><span class="logo">🔥</span><div><strong>RACHA<br>INFINITA</strong></div></div>
     <div class="hud-stats">
@@ -80,9 +85,16 @@
 
   <div class="overlay" id="overlay">
     <div class="sheet">
-      <div class="sheet-logo">🔥</div>
-      <h2 id="overlayTitle">Racha Infinita</h2>
-      <p id="overlayText">Retos cortos en un feed infinito. Mantén tu racha.</p>
+      <div class="hero">
+        <img class="hero-cover" src="cover.webp" alt="" aria-hidden="true">
+        <div class="hero-shade"></div>
+        <div class="hero-inner">
+          <div class="sheet-logo" aria-hidden="true">🔥</div>
+          <h2 id="overlayTitle">Racha Infinita</h2>
+          <p id="overlayText">Retos cortos en un feed infinito. Mantén tu racha.</p>
+          <div class="hero-marquee" aria-hidden="true"><span>TOCA · DESLIZA · MEMORIZA · REACCIONA · NO SUELTES LA RACHA ·&nbsp;</span><span>TOCA · DESLIZA · MEMORIZA · REACCIONA · NO SUELTES LA RACHA ·&nbsp;</span></div>
+        </div>
+      </div>
       <nav class="menu-tabs" aria-label="Menú principal">
         <button type="button" class="menu-tab active" data-tab="home">Inicio</button>
         <button type="button" class="menu-tab" data-tab="profile">Perfil</button>
@@ -148,7 +160,7 @@
   </div>
 </div>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="config.js?v=20261225-6"></script>
-<script src="script.js?v=20261225-6"></script>
+<script src="config.js?v=20261225-7"></script>
+<script src="script.js?v=20261225-7"></script>
 </body>
 </html>
