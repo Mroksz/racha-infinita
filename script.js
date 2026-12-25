@@ -1,3 +1,16 @@
+// Sin zoom al jugar: bloquea pinza y doble toque (iOS Safari ignora user-scalable).
+document.addEventListener("gesturestart", (e) => e.preventDefault());
+document.addEventListener("dblclick", (e) => e.preventDefault());
+let lastTouchEnd = 0;
+document.addEventListener("touchend", (e) => {
+  const now = Date.now();
+  if (now - lastTouchEnd <= 350) e.preventDefault();
+  lastTouchEnd = now;
+}, { passive: false });
+document.addEventListener("touchmove", (e) => {
+  if (e.touches.length > 1) e.preventDefault();
+}, { passive: false });
+
 "use strict";
 /* Racha Infinita — feed infinito de micro-retos. Sin dependencias. */
 const $ = (id) => document.getElementById(id);
