@@ -41,6 +41,8 @@ let guestName = store.get("guestName", "") || "";
 let googleCredential = null; // solo en memoria, para Firebase Auth; nunca se guarda
 let accountEpoch = 0;        // invalida cargas/sincronizaciones de la cuenta anterior
 let cloudSyncTimer = 0;
+let syncNotice = "";        // aviso discreto en el Top si no se pudo subir la marca
+let syncRetryTimer = 0, syncRetryCount = 0;
 let forceProfileOnChoose = true;
 const accountId = () => (access === "google" && profile?.email)
   ? "user-" + profile.email.toLowerCase()
@@ -1219,7 +1221,8 @@ function renderAuth() {
 function setAccess(next, nextProfile = null, saveOutgoing = true) {
   // Guarda el progreso saliente bajo SU cuenta antes de cambiar.
   if (saveOutgoing && access !== "choose") saveProgress(false);
-  clearTimeout(cloudSyncTimer);
+  clearTimeout(cloudSyncTimer); clearTimeout(syncRetryTimer);
+  syncNotice = ""; syncRetryCount = 0;
   accountEpoch++; // cargas/sincronizaciones en curso de la cuenta anterior se descartan
   access = next; profile = nextProfile;
   if (next !== "google") googleCredential = null;
@@ -1240,7 +1243,8 @@ function enterGuest(name) {
   // Solo hereda quien jugaba como invitado SIN nombre y ahora se pone uno.
   // Cambiar de un nombre a otro, o venir de Google, jamás copia progreso ajeno.
   const mayInherit = outgoingAccess === "guest" && !outgoingGuestName && !!clean;
-  clearTimeout(cloudSyncTimer); accountEpoch++;
+  clearTimeout(cloudSyncTimer); clearTimeout(syncRetryTimer);
+  syncNotice = ""; syncRetryCount = 0; accountEpoch++;
   guestName = clean; store.set("guestName", guestName);
   access = "guest"; profile = null; googleCredential = null;
   store.set("access", "guest"); store.remove("profile");
@@ -1334,7 +1338,28 @@ function firebaseReady() {
       import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js")
     ]);
     const app = initializeApp(cfg);
-    return { auth: authMod.getAuth(app), db: fsMod.getFirestore(app), authMod, fsMod };
+    const auth = authMod.getAuth(app);
+    // Firebase restaura la sesión guardada de forma asíncrona: al recargar,
+    // auth.currentUser es null durante un instante. Sin esperar el primer
+    // onAuthStateChanged se creía que no había sesión y nunca se sincronizaba
+    // (la colección leaderboard quedó vacía). authReady resuelve con ese
+    // primer evento; después currentUser ya es confiable.
+    let authRestored = false;
+    const authReady = new Promise((resolve) => {
+      let done = false;
+      const finish = (user) => {
+        if (done) return; done = true; authRestored = true; resolve(user || null);
+      };
+      if (typeof authMod.onAuthStateChanged === "function") {
+        const unsub = authMod.onAuthStateChanged(auth, (user) => {
+          try { unsub && unsub(); } catch {}
+          finish(user);
+        }, (err) => { console.warn("[Racha] onAuthStateChanged", err); finish(auth.currentUser); });
+        setTimeout(() => finish(auth.currentUser), 6000); // no bloquear para siempre
+      } else finish(auth.currentUser);
+    });
+    return { auth, db: fsMod.getFirestore(app), authMod, fsMod, authReady,
+      get authRestored() { return authRestored; } };
   })();
   return fbPromise;
 }
@@ -1353,7 +1378,12 @@ async function resolveFirebaseUser() {
   const expectedEmail = access === "google" && profile ? String(profile.email).toLowerCase() : "";
   const stillCurrent = () => epoch === accountEpoch && access === expectedAccess &&
     (expectedAccess !== "google" || String(profile?.email || "").toLowerCase() === expectedEmail);
-  let current = fb.auth.currentUser;
+  // Espera a que Firebase restaure la sesión guardada antes de decidir:
+  // si es de la cuenta Google activa, sirve para sincronizar aunque no haya
+  // credencial fresca (recién recargada la página).
+  let current = fb.authRestored ? fb.auth.currentUser : await fb.authReady;
+  if (!stillCurrent()) return null;
+  current = fb.auth.currentUser ?? current;
   if (expectedAccess === "google") {
     // La sesión Firebase debe ser DE ESTA cuenta Google. Antes bastaba con que
     // no fuera anónima: al entrar con otro usuario se seguía usando el uid del
@@ -1411,6 +1441,28 @@ function closePlayerCard({ save = true } = {}) {
     saveProgress(false); syncLeaderboard({ render:false }); // queda guardado al volver
   }
 }
+const syncNoticeHtml = () => syncNotice
+  ? `<p class="empty sync-note" role="status">⚠️ ${esc(syncNotice)}</p>` : "";
+function scheduleSyncRetry(epoch) {
+  if (syncRetryCount >= 4) return; // reintentos con espera creciente, sin martillar
+  const delayMs = [4000, 10000, 20000, 40000][syncRetryCount++];
+  clearTimeout(syncRetryTimer);
+  syncRetryTimer = setTimeout(() => {
+    if (epoch === accountEpoch && access !== "choose") syncLeaderboard();
+  }, delayMs);
+}
+function setSyncError(message, epoch, retry = true) {
+  if (epoch !== accountEpoch) return;
+  syncNotice = message;
+  if (retry) scheduleSyncRetry(epoch);
+  // Aviso discreto y visible en el Top, no fallo silencioso.
+  if (!$("panel-top").classList.contains("hidden")) renderLeaderboard();
+}
+function clearSyncError() {
+  const had = !!syncNotice;
+  syncNotice = ""; syncRetryCount = 0; clearTimeout(syncRetryTimer);
+  if (had && !$("panel-top").classList.contains("hidden")) renderLeaderboard();
+}
 async function renderLeaderboard() {
   const token = ++leaderboardToken;
   const box = $("leaderboard");
@@ -1424,19 +1476,24 @@ async function renderLeaderboard() {
       `<span class="top-name">${esc(localRow.name)} (tú)</span><b>${localRow.best} pts</b></li></ol>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
     leaderboardCache = localRow ? [localRow] : [];
-    box.innerHTML = `<h3>🌎 Top global</h3>${localHtml}
+    box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}${localHtml}
       <p class="empty">La tabla global se activa al conectar Firebase. Por ahora tu récord vive en este navegador.</p>`;
     bindTopRows(box);
     return;
   }
-  if (!leaderboardCache) box.innerHTML = `<h3>🌎 Top global</h3><p class="empty">Cargando tabla…</p>`;
+  if (!leaderboardCache) box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
     const fb = await firebaseReady();
+    // Colección completa (hasta 100) SIN orderBy: orderBy("best") excluiría
+    // documentos sin campo best. Se ordena en el cliente, mayor a menor.
     const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
-      fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(25));
+      fb.fsMod.limit(100));
     const snap = await fb.fsMod.getDocs(q);
     if (token !== leaderboardToken) return; // una carga más nueva ya ganó
-    let rows = snap.docs.map((d) => ({ ...d.data(), uid:d.id }));
+    let rows = snap.docs.map((d) => ({ ...d.data(), uid:d.id }))
+      // Solo se filtran filas sin nombre Y sin puntos; todos los que ya
+      // jugaron aparecen en el top.
+      .filter((r) => String(r.name || "").trim() || (Number(r.best) || 0) > 0);
     // Colapsa uids anónimos viejos del mismo invitado en este navegador.
     const known = new Set(knownGuestUids());
     if (known.size > 1) {
@@ -1469,8 +1526,8 @@ async function renderLeaderboard() {
     rows.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0) ||
       (Number(b.lastPlayed)||0) - (Number(a.lastPlayed)||0) ||
       String(a.name||"").localeCompare(String(b.name||"")));
-    leaderboardCache = rows.slice(0, 10);
-    box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
+    leaderboardCache = rows.slice(0, 100);
+    box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}` + (leaderboardCache.length
       ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
           `<li class="top-row${isOwnRow(r) ? " me" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
           `<span class="top-name">${esc(r.name || "Jugador")}${isOwnRow(r) ? " (tú)" : ""}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
@@ -1483,10 +1540,11 @@ async function renderLeaderboard() {
       if (current) showPlayer(current, { toggle:false, keepScroll:true });
       else closePlayerCard({ save:false });
     }
-  } catch {
+  } catch (err) {
+    console.warn("[Racha] renderLeaderboard", err);
     if (token !== leaderboardToken) return;
     leaderboardCache = localRow ? [localRow] : [];
-    box.innerHTML = `<h3>🌎 Top global</h3>${localHtml}
+    box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}${localHtml}
       <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
     bindTopRows(box);
   }
@@ -1574,7 +1632,10 @@ async function loadCloudProgressNow({ notify = false } = {}) {
     renderStart(); hud();
     if (notify) toast("☁️ Progreso de tu cuenta cargado");
     return true;
-  } catch { return false; /* sin red: sigue el progreso local de esta cuenta */ }
+  } catch (err) {
+    console.warn("[Racha] loadCloudProgress", err);
+    return false; /* sin red: sigue el progreso local de esta cuenta */
+  }
 }
 let syncChain = Promise.resolve(), syncPromise = null, syncKey = "", syncPending = null;
 function syncLeaderboard(options = {}) {
@@ -1594,7 +1655,16 @@ async function syncLeaderboardNow(options = {}) {
   const epoch = accountEpoch;
   try {
     const session = await firebaseUser();
-    if (!session?.user || epoch !== accountEpoch) return false;
+    if (epoch !== accountEpoch) return false; // cambió la cuenta
+    if (!session?.user) {
+      // Sin sesión Firebase utilizable (p. ej. Google sin sesión restaurada ni
+      // credencial fresca): avisar en el Top en vez de fallar en silencio.
+      console.warn("[Racha] syncLeaderboard: sin sesión Firebase para", access);
+      setSyncError(access === "google"
+        ? "No se pudo subir tu marca: vuelve a iniciar sesión con Google para sincronizar tu progreso."
+        : "No se pudo subir tu marca, reintentando…", epoch);
+      return false;
+    }
     const { fb, user } = session;
     const lbRef = fb.fsMod.doc(fb.db, "leaderboard", user.uid);
     const userRef = fb.fsMod.doc(fb.db, "users", user.uid);
@@ -1647,9 +1717,15 @@ async function syncLeaderboardNow(options = {}) {
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
     rememberCloudUid(user.uid);
+    clearSyncError();
     if (options.render !== false && epoch === accountEpoch) renderLeaderboard();
     return true;
-  } catch { return false; /* sin red o sin permisos: el juego sigue igual */ }
+  } catch (err) {
+    console.warn("[Racha] syncLeaderboard", err);
+    if (epoch === accountEpoch)
+      setSyncError("No se pudo subir tu marca, reintentando…", epoch);
+    return false; /* sin red o sin permisos: el juego sigue, pero se avisa y reintenta */
+  }
 }
 
 
@@ -1725,6 +1801,7 @@ async function renderAdmin(force = false) {
         cur.us = d.data(); byUid.set(d.id, cur);
       });
     } catch (err) {
+      console.warn("[Racha] renderAdmin users", err);
       // Sin permiso para leer users todavía: se muestra leaderboard y se avisa.
       adminNote = "ℹ️ Aún no puedo leer la colección users (permisos de Firestore): " +
         "muestro los datos del top global. Al dar permiso de lectura al admin, " +
@@ -1738,6 +1815,7 @@ async function renderAdmin(force = false) {
     adminLoaded = true;
     drawAdminList();
   } catch (err) {
+    console.warn("[Racha] renderAdmin", err);
     note.textContent = "⚠️ No se pudieron cargar los jugadores. Revisa tu conexión e inicia sesión de nuevo con Google si hace falta.";
     list.innerHTML = "";
   }
@@ -1874,7 +1952,12 @@ $("manualSearch").addEventListener("input", renderManual);
 document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("click", () => {
   if (btn.dataset.tab === "admin" && !isAdmin()) return;
   showPanel(btn.dataset.tab);
-  if (btn.dataset.tab === "top") renderLeaderboard();
+  if (btn.dataset.tab === "top") {
+    // Al abrir el Top se sube tu marca (Google o invitado) y luego se lee la
+    // tabla completa con todos los que ya jugaron.
+    if (access !== "choose") syncLeaderboard().then(() => renderLeaderboard());
+    else renderLeaderboard();
+  }
   if (btn.dataset.tab === "manual") renderManual();
   if (btn.dataset.tab === "admin") renderAdmin();
 }));
@@ -1886,6 +1969,14 @@ $("panel-admin").addEventListener("click", (e) => {
   if (!e.target.closest(".admin-row, .player-card, .admin-tools")) closeAdminDetail();
 });
 window.addEventListener("pagehide", () => { if (access !== "choose") saveProgress(false); });
+// Al recuperar conexión se reintenta subir la marca y se refresca el Top.
+window.addEventListener("online", () => {
+  if (access === "choose") return;
+  syncRetryCount = 0;
+  syncLeaderboard().then(() => {
+    if (!$("panel-top").classList.contains("hidden")) renderLeaderboard();
+  });
+});
 applyMode();
 renderManual();
 renderStart();

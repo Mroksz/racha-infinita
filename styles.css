@@ -309,3 +309,4 @@ body.pc .stage{padding-right:96px}
 .top-row.selected,.admin-row.selected{border-color:var(--gold);background:rgba(251,191,36,.14)}
 .top-row:focus-visible,.admin-row:focus-visible,.player-close:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 @media(max-width:420px){.menu-tabs{grid-template-columns:repeat(3,1fr)}.menu-tab{font-size:.86rem}}
+.leaderboard .sync-note{color:#fbbf24;background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.35);border-radius:12px;padding:8px 10px}
