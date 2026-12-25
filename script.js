@@ -620,7 +620,7 @@ function gameTrueFalse() {
       ["Un año tiene 12 meses", true], ["La semana tiene 8 días", false],
       ["El agua hierve a 100 °C", true], ["Un triángulo tiene 4 lados", false],
       ["México está en América", true], ["El Sol sale por el oeste", false],
-      ["Una hora tiene 60 minutos", true], ["Los peces respiran aire como nosotros", false],
+      ["Una hora tiene 60 minutos", true], ["Los peces respiran oxígeno disuelto en el agua", true], ["Los peces tienen pulmones como nosotros", false],
       ["El hielo es agua congelada", true], ["La Luna es una estrella", false]
     ];
     [statement, answer] = pick(facts);
