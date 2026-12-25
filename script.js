@@ -33,12 +33,15 @@ const isAdmin = () => access === "google" && !!profile &&
   String(profile.email || "").toLowerCase() === ADMIN_EMAIL;
 const isTyping = (e) => !!(e.target && e.target.closest &&
   e.target.closest("input, textarea, select, [contenteditable]"));
-const GOOGLE_CLIENT_ID = "842445496017-dlvf3adtqjch8gm1domqkjgdee4vkhuk.apps.googleusercontent.com";
+/* El login con Google se hace con Firebase Auth del proyecto respawn-6c32d
+   (signInWithPopup / signInWithRedirect). Antes se usaba Google Identity
+   Services con un Client ID de OTRO proyecto: Firebase rechazaba ese
+   id_token por audiencia distinta y nunca había sesión para subir la marca. */
 let profile = store.get("profile", null);           // {name,email,picture,sub} | null
 if (!profile || !profile.email) { profile = null; store.remove("profile"); }
 let access = profile ? "google" : (store.get("access", "choose") === "guest" ? "guest" : "choose");
 let guestName = store.get("guestName", "") || "";
-let googleCredential = null; // solo en memoria, para Firebase Auth; nunca se guarda
+let googleNeedsReconnect = false; // perfil Google guardado pero sin sesión Firebase
 let accountEpoch = 0;        // invalida cargas/sincronizaciones de la cuenta anterior
 let cloudSyncTimer = 0;
 let syncNotice = "";        // aviso discreto en el Top si no se pudo subir la marca
@@ -1212,9 +1215,10 @@ function renderAuth() {
   } else {
     $("guestNameLabel").textContent = "Invitado"; $("guestNameEdit").value = "";
   }
+  $("googleReconnectBtn").classList.toggle("hidden",
+    !(access === "google" && googleNeedsReconnect));
   if (access === "choose") {
     $("guestNameInput").value = ""; // no precargar el nombre del usuario anterior
-    initGoogleButton();
     if (forceProfileOnChoose) { showPanel("profile"); forceProfileOnChoose = false; }
   }
 }
@@ -1225,7 +1229,7 @@ function setAccess(next, nextProfile = null, saveOutgoing = true) {
   syncNotice = ""; syncRetryCount = 0;
   accountEpoch++; // cargas/sincronizaciones en curso de la cuenta anterior se descartan
   access = next; profile = nextProfile;
-  if (next !== "google") googleCredential = null;
+  if (next !== "google") googleNeedsReconnect = false;
   if (next === "choose") forceProfileOnChoose = true;
   store.set("access", access);
   if (profile) store.set("profile", profile); else store.remove("profile");
@@ -1246,7 +1250,7 @@ function enterGuest(name) {
   clearTimeout(cloudSyncTimer); clearTimeout(syncRetryTimer);
   syncNotice = ""; syncRetryCount = 0; accountEpoch++;
   guestName = clean; store.set("guestName", guestName);
-  access = "guest"; profile = null; googleCredential = null;
+  access = "guest"; profile = null; googleNeedsReconnect = false;
   store.set("access", "guest"); store.remove("profile");
   loadProgress();
   if (mayInherit && S.best === 0 && S.games === 0 && S.coins === 0 &&
@@ -1267,76 +1271,155 @@ $("guestLoginBtn").addEventListener("click", () => { saveProgress(false); setAcc
 $("signOutBtn").addEventListener("click", async () => {
   const epoch = accountEpoch;
   saveProgress(false); // el progreso queda guardado bajo esta cuenta
-  googleCredential = null;
+  googleNeedsReconnect = false;
   try { const fb = await firebaseReady(); if (fb) await fb.authMod.signOut(fb.auth); } catch {}
-  try { window.google?.accounts?.id?.disableAutoSelect(); } catch {}
   if (epoch !== accountEpoch) return; // ya entró otra cuenta mientras tanto
   setAccess("choose", null, false);
   toast("Sesión cerrada");
 });
-function decodeJwt(token) {
-  const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-  return JSON.parse(decodeURIComponent(escape(atob(part))));
+/* ---------- Login con Google vía Firebase Auth (respawn-6c32d) ----------
+   Popup primero; si el navegador lo bloquea (típico en iOS Safari cuando el
+   gesto se pierde cargando módulos), se cae a redirect y al volver se recoge
+   el resultado con getRedirectResult. El dominio racha.soymr.fun ya está
+   autorizado en Firebase Authentication. */
+let googleLoginBusy = false;
+function profileFromFirebaseUser(user) {
+  return { name: user.displayName || "", email: String(user.email || "").toLowerCase(),
+    picture: user.photoURL || "", sub: user.uid || "" };
 }
-let googleInitTried = false;
-function initGoogleButton() {
-  if (googleInitTried) return;
+function googleAuthErrorMessage(err) {
+  switch (err && err.code) {
+    case "auth/popup-closed-by-user":
+    case "auth/cancelled-popup-request":
+      return "⚠️ Cerraste la ventana de Google antes de terminar. Toca de nuevo «Iniciar sesión con Google» cuando quieras entrar.";
+    case "auth/popup-blocked":
+      return "⚠️ Tu navegador bloqueó la ventana de Google. Te redirigimos para iniciar sesión…";
+    case "auth/unauthorized-domain":
+      return "⚠️ Este dominio no está autorizado para iniciar sesión con Google. Avísale a SoyMr; mientras puedes jugar como invitado.";
+    case "auth/network-request-failed":
+      return "⚠️ Sin conexión para iniciar sesión con Google. Revisa tu internet e inténtalo de nuevo.";
+    case "auth/account-exists-with-different-credential":
+      return "⚠️ Esa cuenta ya existe con otro método de acceso. Prueba con otra cuenta de Google o entra como invitado.";
+    case "auth/user-disabled":
+      return "⚠️ Esa cuenta de Google está deshabilitada. Prueba con otra o entra como invitado.";
+    case "auth/too-many-requests":
+      return "⚠️ Demasiados intentos seguidos. Espera un momento y vuelve a intentarlo.";
+    default:
+      return "⚠️ No se pudo iniciar sesión con Google. Inténtalo de nuevo o entra como invitado.";
+  }
+}
+const shouldRedirectAfterPopupError = (err) => !!err && [
+  "auth/popup-blocked",
+  "auth/operation-not-supported-in-this-environment",
+  "auth/web-storage-unsupported"
+].includes(err.code);
+function setGoogleLoginBusy(busy) {
+  googleLoginBusy = busy;
+  const btn = $("googleBtn");
+  btn.disabled = busy;
+  $("googleBtnLabel").textContent = busy ? "Abriendo Google…" : "Iniciar sesión con Google";
+}
+// Adopta el usuario Firebase como cuenta activa: perfil local, progreso
+// separado por correo, carga de la nube y subida de la marca al top.
+function adoptGoogleUser(user) {
+  if (!user || !user.email) {
+    $("authMsg").textContent = "⚠️ Google no devolvió un correo para esta cuenta. Prueba con otra o entra como invitado.";
+    return false;
+  }
+  const nextProfile = profileFromFirebaseUser(user);
+  googleNeedsReconnect = false;
+  if (access === "google" && profile &&
+      String(profile.email).toLowerCase() === nextProfile.email) {
+    profile = nextProfile; store.set("profile", profile); renderStart(); hud();
+  } else {
+    // Otra cuenta: se guarda la saliente y se carga SOLO la de esta.
+    setAccess("google", nextProfile);
+  }
+  rememberCloudUid(user.uid);
+  $("authMsg").textContent = "";
+  toast("👋 ¡Hola, " + (nextProfile.name.split(" ")[0] || "jugador") + "!");
+  const epoch = accountEpoch;
+  loadCloudProgress({ notify:true }).then(() => {
+    if (epoch === accountEpoch) syncLeaderboard();
+  });
+  return true;
+}
+async function startGoogleLogin() {
+  if (googleLoginBusy) return;
   const msg = $("authMsg");
-  const fail = () => {
-    msg.textContent = "⚠️ Google no cargó aquí (puede faltar autorizar este sitio). Puedes jugar como invitado sin problema.";
-  };
-  const tryInit = (tries = 0) => {
-    if (window.google?.accounts?.id) {
-      try {
-        window.google.accounts.id.initialize({
-          client_id: GOOGLE_CLIENT_ID,
-          callback: (res) => {
-            try {
-              const data = decodeJwt(res.credential);
-              if (!data.email || data.email_verified === false) throw new Error("sin correo verificado");
-              const nextProfile = { name: data.name || "", email: String(data.email).toLowerCase(),
-                picture: data.picture || "", sub: data.sub || "" };
-              googleCredential = res.credential;
-              if (access === "google" && profile &&
-                  String(profile.email).toLowerCase() === nextProfile.email) {
-                profile = nextProfile; store.set("profile", profile); renderStart(); hud();
-              } else {
-                // Otra cuenta: se guarda la saliente y se carga SOLO la de esta.
-                setAccess("google", nextProfile);
-              }
-              toast("👋 ¡Hola, " + (data.given_name || data.name || "") + "!");
-              const epoch = accountEpoch;
-              loadCloudProgress({ notify:true }).then(() => {
-                if (epoch === accountEpoch) syncLeaderboard();
-              });
-            } catch { msg.textContent = "⚠️ No se pudo leer tu cuenta de Google. Intenta de nuevo o entra como invitado."; }
-          }
-        });
-        window.google.accounts.id.renderButton($("googleBtn"),
-          { theme: "filled_black", size: "large", shape: "pill", text: "signin_with", locale: "es" });
-        googleInitTried = true;
-        // Si el origen no está autorizado, Google no dibuja el botón.
-        setTimeout(() => { if (!$("googleBtn").querySelector("iframe, div[role=button]")) fail(); }, 4000);
-      } catch { fail(); }
-    } else if (tries < 20) setTimeout(() => tryInit(tries + 1), 300);
-    else fail();
-  };
-  tryInit();
+  if (!window.RACHA_FIREBASE_CONFIG) {
+    msg.textContent = "⚠️ El inicio con Google no está disponible aquí. Puedes jugar como invitado sin problema.";
+    return;
+  }
+  setGoogleLoginBusy(true);
+  msg.textContent = "";
+  try {
+    // Si Firebase ya cargó (se precarga al abrir), el popup se pide sin
+    // awaits previos para no perder el gesto del toque en iOS Safari.
+    const fb = fbInstance || await firebaseReady();
+    if (!fb) throw Object.assign(new Error("sin Firebase"), { code: "auth/internal-error" });
+    const provider = new fb.authMod.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    try {
+      const { user } = await fb.authMod.signInWithPopup(fb.auth, provider);
+      adoptGoogleUser(user);
+    } catch (err) {
+      if (shouldRedirectAfterPopupError(err)) {
+        console.warn("[Racha] popup de Google bloqueado, usando redirect", err);
+        msg.textContent = googleAuthErrorMessage(err);
+        await fb.authMod.signInWithRedirect(fb.auth, provider);
+        return; // la página se va a Google; al volver lo recoge checkRedirectResult
+      }
+      throw err;
+    }
+  } catch (err) {
+    console.warn("[Racha] login con Google", err);
+    msg.textContent = googleAuthErrorMessage(err);
+    if (access === "google") { // era una reconexión: authMsg está oculto
+      googleNeedsReconnect = true; renderAuth();
+      toast(googleAuthErrorMessage(err));
+    }
+  } finally {
+    setGoogleLoginBusy(false);
+  }
+}
+$("googleBtn").addEventListener("click", startGoogleLogin);
+$("googleReconnectBtn").addEventListener("click", startGoogleLogin);
+// Al volver del redirect de Google, adopta la cuenta y sube su marca.
+async function checkRedirectResult() {
+  if (!window.RACHA_FIREBASE_CONFIG) return;
+  try {
+    const fb = await firebaseReady(); if (!fb) return;
+    const result = await fb.authMod.getRedirectResult(fb.auth);
+    if (result && result.user) adoptGoogleUser(result.user);
+  } catch (err) {
+    console.warn("[Racha] getRedirectResult", err);
+    $("authMsg").textContent = googleAuthErrorMessage(err);
+    if (access === "choose") showPanel("profile");
+    if (access === "google") {
+      googleNeedsReconnect = true; renderAuth();
+      toast(googleAuthErrorMessage(err));
+    }
+  }
 }
 
 /* ---------- Tabla global (Firebase Firestore, opcional) ----------
    Sin window.RACHA_FIREBASE_CONFIG en config.js no se inventa nada:
    se muestra tu marca local y el aviso de que falta conectar Firebase. */
 let fbPromise = null;
+let fbInstance = null; // ya cargado: el popup de Google no espera awaits
 function firebaseReady() {
   const cfg = window.RACHA_FIREBASE_CONFIG;
   if (!cfg || !cfg.apiKey || !cfg.projectId) return null;
   fbPromise = fbPromise || (async () => {
-    const [{ initializeApp }, authMod, fsMod] = await Promise.all([
-      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"),
-      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js"),
-      import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js")
-    ]);
+    // RACHA_FIREBASE_MODULES solo lo inyectan las pruebas con Firebase simulado.
+    const [{ initializeApp }, authMod, fsMod] = window.RACHA_FIREBASE_MODULES
+      ? await window.RACHA_FIREBASE_MODULES
+      : await Promise.all([
+        import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"),
+        import("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js"),
+        import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js")
+      ]);
     const app = initializeApp(cfg);
     const auth = authMod.getAuth(app);
     // Firebase restaura la sesión guardada de forma asíncrona: al recargar,
@@ -1358,8 +1441,9 @@ function firebaseReady() {
         setTimeout(() => finish(auth.currentUser), 6000); // no bloquear para siempre
       } else finish(auth.currentUser);
     });
-    return { auth, db: fsMod.getFirestore(app), authMod, fsMod, authReady,
+    fbInstance = { auth, db: fsMod.getFirestore(app), authMod, fsMod, authReady,
       get authRestored() { return authRestored; } };
+    return fbInstance;
   })();
   return fbPromise;
 }
@@ -1394,17 +1478,9 @@ async function resolveFirebaseUser() {
       return { fb, user: current };
     }
     if (current) { try { await fb.authMod.signOut(fb.auth); } catch {} }
-    if (!stillCurrent()) return null;
-    if (!googleCredential) return { fb, user: null }; // sesión restaurada: falta entrar de nuevo
-    const cred = fb.authMod.GoogleAuthProvider.credential(googleCredential);
-    const { user } = await fb.authMod.signInWithCredential(fb.auth, cred);
-    if (!stillCurrent()) return null;
-    if (String(user.email || "").toLowerCase() !== expectedEmail) {
-      try { await fb.authMod.signOut(fb.auth); } catch {}
-      return { fb, user: null };
-    }
-    rememberCloudUid(user.uid);
-    return { fb, user };
+    // Sin sesión Firebase de esta cuenta no se puede escribir en la nube:
+    // hace falta (re)iniciar sesión con Google (popup/redirect de Firebase).
+    return { fb, user: null };
   }
   // Invitado: cada nombre tiene su propio usuario anónimo en la nube.
   const desiredUid = storedCloudUid();
@@ -1660,8 +1736,9 @@ async function syncLeaderboardNow(options = {}) {
       // Sin sesión Firebase utilizable (p. ej. Google sin sesión restaurada ni
       // credencial fresca): avisar en el Top en vez de fallar en silencio.
       console.warn("[Racha] syncLeaderboard: sin sesión Firebase para", access);
+      if (access === "google") { googleNeedsReconnect = true; renderAuth(); }
       setSyncError(access === "google"
-        ? "No se pudo subir tu marca: vuelve a iniciar sesión con Google para sincronizar tu progreso."
+        ? "No se pudo subir tu marca: en Perfil toca «Reconectar Google» para sincronizar tu progreso."
         : "No se pudo subir tu marca, reintentando…", epoch);
       return false;
     }
@@ -1717,6 +1794,9 @@ async function syncLeaderboardNow(options = {}) {
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
     rememberCloudUid(user.uid);
+    if (access === "google" && googleNeedsReconnect) {
+      googleNeedsReconnect = false; renderAuth();
+    }
     clearSyncError();
     if (options.render !== false && epoch === accountEpoch) renderLeaderboard();
     return true;
@@ -1980,8 +2060,18 @@ window.addEventListener("online", () => {
 applyMode();
 renderManual();
 renderStart();
-if (access !== "choose") {
-  const epoch = accountEpoch;
-  loadCloudProgress().then(() => { if (epoch === accountEpoch) syncLeaderboard(); });
-}
 hud();
+// Precarga Firebase (popup de Google sin perder el gesto en iOS), recoge el
+// resultado si volvemos del redirect de Google y, si ya había cuenta activa
+// con sesión restaurada, carga su progreso y sube su marca al top.
+if (window.RACHA_FIREBASE_CONFIG) {
+  const epochAtBoot = accountEpoch;
+  checkRedirectResult().then(() => {
+    if (accountEpoch !== epochAtBoot) return; // adoptGoogleUser ya sincroniza
+    if (access !== "choose") {
+      loadCloudProgress().then(() => {
+        if (accountEpoch === epochAtBoot) syncLeaderboard();
+      });
+    }
+  });
+}
