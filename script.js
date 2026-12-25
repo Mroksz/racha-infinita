@@ -1,0 +1,420 @@
+"use strict";
+/* Racha Infinita — feed infinito de micro-retos. Sin dependencias. */
+const $ = (id) => document.getElementById(id);
+const rand = (n) => Math.floor(Math.random() * n);
+const pick = (a) => a[rand(a.length)];
+const shuffle = (a) => a.map(v => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(v => v[1]);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const store = {
+  get(k, d) { try { const v = JSON.parse(localStorage.getItem("racha-" + k)); return v ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("racha-" + k, JSON.stringify(v)); } catch {} }
+};
+
+const S = {
+  playing: false, paused: false, score: 0, coins: store.get("coins", 0),
+  lives: 3, streak: 0, bestStreakRun: 0, level: 1, xp: 0, round: 0,
+  likes: 0, shield: false, sound: store.get("sound", true),
+  best: store.get("best", 0), bestStreak: store.get("bestStreak", 0),
+  bestLevel: store.get("bestLevel", 1), games: store.get("games", 0),
+  deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true
+};
+
+/* ---------- Sonido (WebAudio, sin archivos) ---------- */
+let AC = null;
+function beep(freq, dur = 0.12, type = "sine", vol = 0.16, when = 0) {
+  if (!S.sound) return;
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === "suspended") AC.resume();
+    const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur);
+  } catch {}
+}
+const sfx = {
+  tap: () => beep(620 + S.streak * 18, 0.07, "triangle", 0.12),
+  good: () => { beep(660, .1, "triangle"); beep(880, .12, "triangle", .16, .07); beep(1320, .16, "sine", .14, .14); },
+  bad: () => { beep(220, .2, "sawtooth", .1); beep(150, .28, "sawtooth", .1, .08); },
+  level: () => [523, 659, 784, 1046].forEach((f, i) => beep(f, .16, "triangle", .16, i * .09)),
+  coin: () => beep(1560, .09, "square", .06),
+  over: () => [392, 330, 262, 196].forEach((f, i) => beep(f, .26, "triangle", .15, i * .16))
+};
+const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
+
+/* ---------- HUD ---------- */
+function hud() {
+  $("score").textContent = S.score;
+  $("coins").textContent = S.coins;
+  $("hearts").textContent = "❤️".repeat(Math.max(0, S.lives)) + "🖤".repeat(Math.max(0, 3 - S.lives));
+  $("level").textContent = S.level;
+  $("streak").textContent = S.streak;
+  $("best").textContent = Math.max(S.best, S.score);
+  $("xpFill").style.width = (S.xp % 5) * 20 + "%";
+  $("comboLabel").textContent = "Combo x" + combo();
+  $("roundLabel").textContent = "Reto " + S.round;
+  $("likes").textContent = S.likes;
+  $("soundBtn").textContent = S.sound ? "🔊" : "🔇";
+  $("shieldBtn").classList.toggle("armed", S.shield);
+}
+const combo = () => 1 + Math.min(4, Math.floor(S.streak / 5));
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1900);
+}
+function burst(emoji = "✨") {
+  const box = $("burst");
+  for (let i = 0; i < 16; i++) {
+    const el = document.createElement("i");
+    el.textContent = pick([emoji, "⭐", "🪙", "💥"]);
+    el.style.left = 42 + rand(16) + "%"; el.style.top = 42 + rand(16) + "%";
+    el.style.fontSize = 14 + rand(20) + "px";
+    el.style.setProperty("--dx", (rand(260) - 130) + "px");
+    el.style.setProperty("--dy", (rand(300) - 190) + "px");
+    box.appendChild(el); setTimeout(() => el.remove(), 950);
+  }
+}
+
+/* ---------- Temporizador del reto ---------- */
+function startTimer(seconds) {
+  S.duration = seconds * 1000;
+  S.deadline = performance.now() + S.duration;
+  cancelAnimationFrame(S.raf);
+  const tick = (now) => {
+    if (!S.playing || S.paused || S.locked) return;
+    const left = S.deadline - now;
+    const pct = clamp(left / S.duration * 100, 0, 100);
+    const fill = $("timerFill");
+    fill.style.width = pct + "%";
+    fill.classList.toggle("low", pct < 30);
+    if (left <= 0) { fail("⏰ ¡Se acabó el tiempo!"); return; }
+    S.raf = requestAnimationFrame(tick);
+  };
+  S.raf = requestAnimationFrame(tick);
+}
+const timeLeftFrac = () => clamp((S.deadline - performance.now()) / S.duration, 0, 1);
+const baseTime = () => clamp(7.5 - (S.level - 1) * 0.45, 3.4, 7.5);
+
+/* ---------- Flujo del juego ---------- */
+function setCard(tag, title, hint) {
+  $("cardTag").textContent = tag;
+  $("cardTitle").textContent = title;
+  $("cardHint").textContent = hint || "";
+  $("feedback").textContent = ""; $("feedback").className = "feedback";
+  const card = $("card");
+  card.classList.remove("enter", "good", "bad"); void card.offsetWidth; card.classList.add("enter");
+  $("playArea").innerHTML = "";
+  return $("playArea");
+}
+function win(points = 100) {
+  if (S.locked) return; S.locked = true;
+  cancelAnimationFrame(S.raf); cleanup();
+  const gained = Math.round((points + timeLeftFrac() * 60) * combo());
+  S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
+  S.xp++;
+  const coinGain = 2 + rand(4) + (S.streak % 5 === 0 ? 8 : 0);
+  S.coins += coinGain; store.set("coins", S.coins);
+  $("card").classList.add("good");
+  const fb = $("feedback"); fb.className = "feedback ok";
+  fb.textContent = pick(["¡Eso! 🔥", "¡Perfecto! ⚡", "¡Vas volando! 🚀", "¡Imparable! 💥"]) + ` +${gained} · +${coinGain}🪙`;
+  sfx.good(); if (coinGain >= 8) sfx.coin(); buzz(25); burst();
+  if (S.xp % 5 === 0) {
+    S.level++; sfx.level();
+    setTimeout(() => toast(`⬆️ ¡Nivel ${S.level}! Más rápido…`), 350);
+    if (S.level % 3 === 0 && S.lives < 3) { S.lives++; setTimeout(() => toast("❤️ ¡Vida extra!"), 900); }
+  }
+  hud();
+  setTimeout(nextRound, 620);
+}
+function fail(msg) {
+  if (S.locked) return; S.locked = true;
+  cancelAnimationFrame(S.raf); cleanup();
+  $("card").classList.add("bad");
+  const fb = $("feedback"); fb.className = "feedback no"; fb.textContent = msg;
+  sfx.bad(); buzz([60, 40, 90]);
+  if (S.shield) {
+    S.shield = false; toast("🛡️ ¡El escudo te salvó!"); hud();
+    setTimeout(nextRound, 850); return;
+  }
+  S.lives--; S.streak = 0; hud();
+  if (S.lives <= 0) { setTimeout(gameOver, 850); return; }
+  setTimeout(nextRound, 850);
+}
+function cleanup() { if (S.cleanup) { try { S.cleanup(); } catch {} S.cleanup = null; } }
+
+const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold"];
+function nextRound() {
+  if (!S.playing) return;
+  S.round++; S.locked = false;
+  let type = pick(TYPES);
+  if (type === S.lastType) type = pick(TYPES);
+  S.lastType = type;
+  hud();
+  ({ tap: gameTap, swipe: gameSwipe, color: gameColor, math: gameMath,
+     odd: gameOdd, timing: gameTiming, memory: gameMemory, hold: gameHold })[type]();
+}
+
+/* ---------- Mini-retos ---------- */
+function gameTap() {
+  const need = 5 + Math.min(10, S.level + rand(4));
+  let done = 0;
+  const area = setCard("👆 TOCA", `¡Toca el orbe ${need} veces!`, "Se mueve. ¡No lo dejes escapar!");
+  area.innerHTML = `<div class="count-badge" id="tapCount">0 / ${need}</div><button class="orb" id="orb" aria-label="Orbe">🔥</button>`;
+  const orb = $("orb");
+  const move = () => { orb.style.transform = `translate(${rand(121) - 60}px, ${rand(61) - 30}px)`; };
+  orb.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); if (S.locked) return;
+    done++; sfx.tap(); buzz(10);
+    $("tapCount").textContent = `${done} / ${need}`;
+    if (done >= need) win(110); else move();
+  });
+  startTimer(baseTime());
+}
+function gameSwipe() {
+  const dirs = [
+    { k: "up", a: "⬆️", t: "¡Desliza hacia ARRIBA!" }, { k: "down", a: "⬇️", t: "¡Desliza hacia ABAJO!" },
+    { k: "left", a: "⬅️", t: "¡Desliza a la IZQUIERDA!" }, { k: "right", a: "➡️", t: "¡Desliza a la DERECHA!" }
+  ];
+  const d = pick(dirs);
+  const area = setCard("↔️ DESLIZA", d.t, "Desliza sobre la tarjeta o usa las flechas ⌨️");
+  area.innerHTML = `<div class="big-emoji">${d.a}</div>`;
+  let sx = 0, sy = 0;
+  const card = $("card");
+  const down = (e) => { sx = e.clientX; sy = e.clientY; };
+  const up = (e) => {
+    if (S.locked) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 36) return;
+    const got = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+    got === d.k ? win(100) : fail("↩️ ¡Dirección equivocada!");
+  };
+  const key = (e) => {
+    const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+    if (map[e.key] && !S.locked) { e.preventDefault(); map[e.key] === d.k ? win(100) : fail("↩️ ¡Dirección equivocada!"); }
+  };
+  card.addEventListener("pointerdown", down); card.addEventListener("pointerup", up);
+  document.addEventListener("keydown", key);
+  S.cleanup = () => { card.removeEventListener("pointerdown", down); card.removeEventListener("pointerup", up); document.removeEventListener("keydown", key); };
+  startTimer(baseTime() - 1);
+}
+function gameColor() {
+  const colors = [
+    { n: "ROJO", c: "#ef4444" }, { n: "AZUL", c: "#3b82f6" }, { n: "VERDE", c: "#22c55e" },
+    { n: "AMARILLO", c: "#eab308" }, { n: "MORADO", c: "#a855f7" }, { n: "ROSA", c: "#ec4899" }
+  ];
+  const word = pick(colors);
+  let ink = pick(colors); if (ink.n === word.n) ink = pick(colors);
+  const opts = shuffle([ink, ...shuffle(colors.filter(c => c.n !== ink.n)).slice(0, 3)]);
+  const area = setCard("🎨 COLOR", "¿De qué COLOR está escrita?", "No leas la palabra… mira la tinta 👀");
+  area.innerHTML = `<div class="word" style="color:${ink.c}">${word.n}</div>
+    <div class="options">${opts.map((o, i) =>
+      `<button class="opt" data-n="${o.n}">${o.n}<small>tecla ${i + 1}</small></button>`).join("")}</div>`;
+  bindOptions(area, (el) => el.dataset.n === ink.n, "🎨 ¡Ese era el texto, no el color!");
+  startTimer(baseTime());
+}
+function gameMath() {
+  const max = 9 + S.level * 4;
+  const a = 2 + rand(max), b = 2 + rand(max), op = pick(["+", "-", "×"]);
+  const ans = op === "+" ? a + b : op === "-" ? a - b : a * (2 + rand(8));
+  const shownB = op === "×" ? ans / a : b;
+  const wrong = new Set();
+  while (wrong.size < 2) { const w = ans + pick([-10, -5, -2, -1, 1, 2, 5, 10]); if (w !== ans) wrong.add(w); }
+  const opts = shuffle([ans, ...wrong]);
+  const area = setCard("🧮 CÁLCULO", `${a} ${op} ${shownB} = ?`, "¡Rápido, sin calculadora!");
+  area.innerHTML = `<div class="big-emoji">🧠</div>
+    <div class="options three">${opts.map((o, i) =>
+      `<button class="opt" data-v="${o}">${o}<small>tecla ${i + 1}</small></button>`).join("")}</div>`;
+  bindOptions(area, (el) => Number(el.dataset.v) === ans, `🧮 Era ${ans}`);
+  startTimer(baseTime());
+}
+function gameOdd() {
+  const pairs = [["😀", "😃"], ["🍎", "🍏"], ["⭐", "🌟"], ["🐶", "🐺"], ["🔵", "🟣"], ["🍩", "🍪"], ["⚽", "🏀"], ["🌙", "⭐"]];
+  const [base, odd] = pick(pairs);
+  const total = S.level >= 4 ? 16 : 12, idx = rand(total);
+  const area = setCard("🔍 ENCUENTRA", "¡Toca el diferente!", "Uno no encaja con los demás…");
+  area.innerHTML = `<div class="grid-odd">${Array.from({ length: total }, (_, i) =>
+    `<button data-odd="${i === idx}">${i === idx ? odd : base}</button>`).join("")}</div>`;
+  area.querySelectorAll("button").forEach(btn =>
+    btn.addEventListener("pointerdown", () =>
+      btn.dataset.odd === "true" ? win(110) : fail("🔍 ¡Ese era igual a los demás!")));
+  startTimer(baseTime() + 1);
+}
+function gameTiming() {
+  const zoneW = clamp(30 - S.level * 2, 12, 30), zoneL = rand(100 - zoneW);
+  const area = setCard("🎯 PRECISIÓN", "¡Deténlo en la zona verde!", "Toca el botón o pulsa Espacio ⌨️");
+  area.innerHTML = `<div class="big-emoji">🎯</div>
+    <div class="track"><div class="zone" style="left:${zoneL}%;width:${zoneW}%"></div><div class="marker" id="marker"></div></div>
+    <button class="action-btn" id="stopBtn">¡AHORA!</button>`;
+  let pos = 0, dir = 1, raf = 0;
+  const speed = 1.5 + S.level * 0.28;
+  const move = () => {
+    pos += dir * speed;
+    if (pos >= 100 || pos <= 0) { dir *= -1; pos = clamp(pos, 0, 100); }
+    const m = $("marker"); if (m) m.style.left = pos + "%";
+    raf = requestAnimationFrame(move);
+  };
+  raf = requestAnimationFrame(move);
+  const stop = () => { if (!S.locked) (pos >= zoneL && pos <= zoneL + zoneW) ? win(130) : fail("🎯 ¡Fuera de la zona!"); };
+  $("stopBtn").addEventListener("pointerdown", (e) => { e.preventDefault(); stop(); });
+  const key = (e) => { if (e.code === "Space") { e.preventDefault(); stop(); } };
+  document.addEventListener("keydown", key);
+  S.cleanup = () => { cancelAnimationFrame(raf); document.removeEventListener("keydown", key); };
+  startTimer(baseTime() + 2);
+}
+function gameMemory() {
+  const symbols = ["🍓", "🚀", "🎸", "🐙"];
+  const len = clamp(3 + Math.floor(S.level / 2), 3, 6);
+  const seq = Array.from({ length: len }, () => rand(4));
+  const area = setCard("🧠 MEMORIA", "Memoriza la secuencia…", "Mira bien, luego repítela en orden");
+  area.innerHTML = `<div class="seq" id="seq">${seq.map(i => `<span>${symbols[i]}</span>`).join("")}</div>
+    <div class="mem-btns">${symbols.map((s, i) => `<button data-i="${i}" disabled>${s}</button>`).join("")}</div>`;
+  S.locked = true; // sin temporizador mientras se muestra
+  const spans = area.querySelectorAll("#seq span");
+  seq.forEach((_, i) => setTimeout(() => {
+    spans.forEach(s => s.classList.remove("on"));
+    if (spans[i]) { spans[i].classList.add("on"); beep(500 + seq[i] * 140, .14, "triangle", .13); }
+  }, 450 + i * 560));
+  setTimeout(() => {
+    if (!S.playing) return;
+    spans.forEach(s => { s.classList.remove("on"); s.textContent = "❔"; });
+    $("cardTitle").textContent = "¡Ahora repítela!";
+    let step = 0;
+    area.querySelectorAll(".mem-btns button").forEach(btn => {
+      btn.disabled = false;
+      btn.addEventListener("pointerdown", () => {
+        if (S.locked) return;
+        const i = Number(btn.dataset.i);
+        beep(500 + i * 140, .12, "triangle", .13);
+        if (i !== seq[step]) { fail("🧠 ¡Secuencia incorrecta!"); return; }
+        spans[step].textContent = symbols[i]; spans[step].classList.add("on");
+        step++;
+        if (step >= len) win(150);
+      });
+    });
+    S.locked = false;
+    startTimer(baseTime() + 3);
+  }, 450 + len * 560 + 250);
+}
+function gameHold() {
+  const zoneL = 55 + rand(25), zoneW = clamp(26 - S.level * 1.6, 12, 26);
+  const area = setCard("✊ AGUANTA", "Mantén y suelta en la zona verde", "Mantén presionado el botón (o Espacio) y suelta a tiempo");
+  area.innerHTML = `<div class="big-emoji">🔋</div>
+    <div class="holdbar"><div class="holdzone" style="left:${zoneL}%;width:${zoneW}%"></div><div class="holdfill" id="holdFill"></div></div>
+    <button class="action-btn" id="holdBtn">MANTÉN…</button>`;
+  let val = 0, raf = 0, holding = false, started = false;
+  const loop = () => {
+    if (holding) {
+      val += 0.85 + S.level * 0.09;
+      const f = $("holdFill"); if (f) f.style.width = clamp(val, 0, 100) + "%";
+      if (val >= 100) { fail("💥 ¡Te pasaste de carga!"); return; }
+    }
+    raf = requestAnimationFrame(loop);
+  };
+  raf = requestAnimationFrame(loop);
+  const start = (e) => { e.preventDefault(); if (!S.locked) { holding = true; started = true; } };
+  const end = () => {
+    if (!started || S.locked) return;
+    holding = false;
+    (val >= zoneL && val <= zoneL + zoneW) ? win(130) : fail(val < zoneL ? "✊ ¡Soltaste muy pronto!" : "💥 ¡Te pasaste!");
+  };
+  const btn = $("holdBtn");
+  btn.addEventListener("pointerdown", start);
+  btn.addEventListener("pointerup", end); btn.addEventListener("pointerleave", end);
+  const kd = (e) => { if (e.code === "Space" && !e.repeat) start(e); };
+  const ku = (e) => { if (e.code === "Space") end(); };
+  document.addEventListener("keydown", kd); document.addEventListener("keyup", ku);
+  S.cleanup = () => { cancelAnimationFrame(raf); document.removeEventListener("keydown", kd); document.removeEventListener("keyup", ku); };
+  startTimer(baseTime() + 2);
+}
+function bindOptions(area, isRight, failMsg) {
+  const btns = [...area.querySelectorAll(".opt")];
+  btns.forEach(btn => btn.addEventListener("pointerdown", () =>
+    isRight(btn) ? win(110) : fail(failMsg)));
+  const key = (e) => {
+    const i = Number(e.key) - 1;
+    if (btns[i] && !S.locked) isRight(btns[i]) ? win(110) : fail(failMsg);
+  };
+  document.addEventListener("keydown", key);
+  S.cleanup = () => document.removeEventListener("keydown", key);
+}
+
+/* ---------- Inicio / fin / poderes ---------- */
+function recordsHtml() {
+  return `<span>Récord<b>${S.best}</b></span><span>Mejor racha<b>🔥 ${S.bestStreak}</b></span>
+          <span>Nivel máx.<b>${S.bestLevel}</b></span><span>Partidas<b>${S.games}</b></span>`;
+}
+function startGame() {
+  Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
+    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
+  S.games++; store.set("games", S.games);
+  $("overlay").classList.add("hidden");
+  $("pauseBtn").textContent = "⏸️";
+  hud(); toast("🔥 ¡Mantén la racha!");
+  nextRound();
+}
+function gameOver() {
+  S.playing = false; cleanup(); cancelAnimationFrame(S.raf);
+  const isRecord = S.score > S.best;
+  S.best = Math.max(S.best, S.score);
+  S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
+  S.bestLevel = Math.max(S.bestLevel, S.level);
+  store.set("best", S.best); store.set("bestStreak", S.bestStreak); store.set("bestLevel", S.bestLevel);
+  sfx.over(); buzz([120, 60, 200]);
+  $("overlayTitle").textContent = isRecord ? "🏆 ¡Nuevo récord!" : "💀 Fin de la racha";
+  $("overlayText").innerHTML =
+    `Hiciste <b>${S.score} puntos</b> · racha de 🔥${S.bestStreakRun} · nivel ${S.level} · ${S.round} retos.` +
+    (isRecord ? "<br>¡Tu mejor marca hasta ahora!" : `<br>Tu récord es ${S.best}. ¿Otra vez?`);
+  $("records").innerHTML = recordsHtml();
+  $("startBtn").textContent = "🔁 Otra vez";
+  $("shareBtn").classList.remove("hidden");
+  $("overlay").classList.remove("hidden");
+  hud();
+}
+function spend(cost, fn, msg) {
+  if (!S.playing || S.locked) return;
+  if (S.coins < cost) { toast(`🪙 Te faltan monedas (${cost})`); sfx.bad(); return; }
+  S.coins -= cost; store.set("coins", S.coins); fn(); toast(msg); sfx.coin(); hud();
+}
+$("shieldBtn").addEventListener("click", () => {
+  if (S.shield) { toast("🛡️ Ya tienes escudo activo"); return; }
+  spend(30, () => { S.shield = true; }, "🛡️ Escudo activado");
+});
+$("timeBtn").addEventListener("click", () =>
+  spend(20, () => { S.deadline += 3000; S.duration += 3000; }, "⏳ +3 segundos"));
+$("skipBtn").addEventListener("click", () => {
+  if (!S.playing || S.locked) return;
+  spend(15, () => { S.locked = true; cancelAnimationFrame(S.raf); cleanup(); setTimeout(nextRound, 250); }, "⏭️ Reto saltado");
+});
+$("likeBtn").addEventListener("click", () => {
+  S.likes++; sfx.tap(); burst("❤️"); hud();
+  if (S.likes % 10 === 0) { S.coins += 5; store.set("coins", S.coins); toast("❤️ ¡+5 monedas por tu apoyo!"); hud(); }
+});
+$("soundBtn").addEventListener("click", () => {
+  S.sound = !S.sound; store.set("sound", S.sound); hud();
+  if (S.sound) sfx.tap();
+});
+$("pauseBtn").addEventListener("click", () => {
+  if (!S.playing) return;
+  S.paused = !S.paused;
+  $("pauseBtn").textContent = S.paused ? "▶️" : "⏸️";
+  if (S.paused) { S.pauseLeft = S.deadline - performance.now(); cancelAnimationFrame(S.raf); toast("⏸️ Pausa"); }
+  else { S.deadline = performance.now() + (S.pauseLeft || S.duration); if (!S.locked) startTimer((S.pauseLeft || S.duration) / 1000); }
+});
+$("startBtn").addEventListener("click", startGame);
+$("shareBtn").addEventListener("click", async () => {
+  const text = `🔥 Hice ${S.score} puntos en Racha Infinita (racha 🔥${S.bestStreakRun}, nivel ${S.level}). ¿Me superas?`;
+  try { await navigator.clipboard.writeText(text); toast("📋 ¡Marca copiada!"); }
+  catch { toast(text); }
+});
+document.addEventListener("keydown", (e) => {
+  if (!S.playing && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); startGame(); }
+  if (e.key.toLowerCase() === "p") $("pauseBtn").click();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && S.playing && !S.paused) $("pauseBtn").click();
+});
+$("records").innerHTML = recordsHtml();
+hud();

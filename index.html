@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Racha Infinita — retos en feed infinito</title>
+<meta name="description" content="Racha Infinita: juego web de retos cortos en feed infinito. Desliza, toca, memoriza y mantén tu racha. Proyecto de SoyMr.">
+<meta name="theme-color" content="#0b0b12">
+<meta property="og:title" content="Racha Infinita">
+<meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css?v=20261224-1">
+</head>
+<body>
+<div class="phone" id="phone">
+  <header class="hud">
+    <div class="brand"><span class="logo">🔥</span><div><strong>RACHA<br>INFINITA</strong></div></div>
+    <div class="hud-stats">
+      <span class="pill" title="Puntos">⭐ <b id="score">0</b></span>
+      <span class="pill" title="Monedas">🪙 <b id="coins">0</b></span>
+      <span class="pill hearts" id="hearts" title="Vidas">❤️❤️❤️</span>
+    </div>
+    <div class="hud-btns">
+      <button id="soundBtn" class="icon-btn" aria-label="Sonido">🔊</button>
+      <button id="pauseBtn" class="icon-btn" aria-label="Pausar">⏸️</button>
+    </div>
+  </header>
+
+  <div class="levelbar">
+    <span>Nv. <b id="level">1</b></span>
+    <div class="xp"><div id="xpFill"></div></div>
+    <span class="streak">🔥 <b id="streak">0</b></span>
+    <span class="best">Récord <b id="best">0</b></span>
+  </div>
+  <div class="timerbar"><div id="timerFill"></div></div>
+
+  <main class="stage" id="stage">
+    <section class="card" id="card" aria-live="polite">
+      <div class="card-tag" id="cardTag">RETO</div>
+      <h1 id="cardTitle">Prepárate</h1>
+      <p id="cardHint"></p>
+      <div class="play-area" id="playArea"></div>
+      <div class="feedback" id="feedback"></div>
+    </section>
+    <aside class="side-actions">
+      <button id="likeBtn" class="side-btn" aria-label="Me gusta"><span>❤️</span><small id="likes">0</small></button>
+      <button id="shieldBtn" class="side-btn" aria-label="Escudo, cuesta 30 monedas"><span>🛡️</span><small>30🪙</small></button>
+      <button id="timeBtn" class="side-btn" aria-label="Más tiempo, cuesta 20 monedas"><span>⏳</span><small>20🪙</small></button>
+      <button id="skipBtn" class="side-btn" aria-label="Saltar reto, cuesta 15 monedas"><span>⏭️</span><small>15🪙</small></button>
+    </aside>
+    <div class="toast" id="toast"></div>
+    <div class="burst" id="burst"></div>
+  </main>
+
+  <footer class="foot">
+    <span id="comboLabel">Combo x1</span>
+    <span class="keys">⌨️ Flechas · Espacio · 1-4</span>
+    <span id="roundLabel">Reto 0</span>
+  </footer>
+
+  <div class="overlay" id="overlay">
+    <div class="sheet">
+      <div class="sheet-logo">🔥</div>
+      <h2 id="overlayTitle">Racha Infinita</h2>
+      <p id="overlayText">Un feed infinito de retos cortos: toca, desliza, memoriza, calcula y reacciona antes de que se acabe el tiempo. Cada acierto sube tu racha; cada error te quita una vida.</p>
+      <div class="how">
+        <span>👆 Toca</span><span>↔️ Desliza</span><span>🧠 Memoriza</span><span>⚡ Reacciona</span>
+      </div>
+      <div class="records" id="records"></div>
+      <button id="startBtn" class="big-btn">▶ Jugar</button>
+      <button id="shareBtn" class="ghost-btn hidden">📋 Copiar mi marca</button>
+      <p class="credit">Proyecto de <a href="https://soymr.fun" target="_blank" rel="noopener">SoyMr</a> · Sin descargas, juega en el navegador</p>
+    </div>
+  </div>
+</div>
+<script src="script.js?v=20261224-1"></script>
+</body>
+</html>
