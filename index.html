@@ -13,7 +13,7 @@
 <meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=20261224-8">
+<link rel="stylesheet" href="styles.css?v=20261224-9">
 </head>
 <body>
 <div class="phone" id="phone">
@@ -80,40 +80,48 @@
     <div class="sheet">
       <div class="sheet-logo">🔥</div>
       <h2 id="overlayTitle">Racha Infinita</h2>
-      <p id="overlayText">Un feed infinito de retos cortos: toca, desliza, memoriza, calcula y reacciona antes de que se acabe el tiempo. Cada acierto sube tu racha; cada error te quita una vida.</p>
-      <div class="how">
-        <span>👆 Toca</span><span>↔️ Desliza</span><span>🧠 Memoriza</span><span>⚡ Reacciona</span>
-      </div>
-      <div class="auth-box" id="authBox">
-        <div id="authChoose">
-          <strong>¿Cómo quieres jugar?</strong>
-          <p>Con Google tu progreso queda ligado a tu cuenta en este navegador y, al conectar Firebase, entrarás a la tabla global.</p>
-          <div id="googleBtn" class="google-btn"></div>
-          <button id="guestBtn" class="ghost-btn" type="button">👤 Jugar como invitado</button>
-          <p class="auth-msg" id="authMsg" role="status"></p>
+      <p id="overlayText">Retos cortos en un feed infinito. Mantén tu racha.</p>
+      <nav class="menu-tabs" aria-label="Menú principal">
+        <button type="button" class="menu-tab active" data-tab="home">🏠 Inicio</button>
+        <button type="button" class="menu-tab" data-tab="profile">👤 Perfil</button>
+        <button type="button" class="menu-tab" data-tab="top">🌎 Top global</button>
+      </nav>
+      <section class="menu-panel" id="panel-home">
+        <div class="best-score" id="bestScore"></div>
+        <button id="startBtn" class="big-btn">▶ Jugar</button>
+        <button id="shareBtn" class="ghost-btn hidden">📋 Copiar mi marca</button>
+        <div class="how"><span>👆 Toca</span><span>↔️ Desliza</span><span>🧠 Memoriza</span><span>⚡ Reacciona</span></div>
+      </section>
+      <section class="menu-panel hidden" id="panel-profile">
+        <div class="auth-box" id="authBox">
+          <div id="authChoose">
+            <strong>¿Cómo quieres jugar?</strong>
+            <p>Con Google tu progreso queda ligado a tu cuenta y entras al top global.</p>
+            <div id="googleBtn" class="google-btn"></div>
+            <button id="guestBtn" class="ghost-btn" type="button">👤 Jugar como invitado</button>
+            <p class="auth-msg" id="authMsg" role="status"></p>
+          </div>
+          <div id="authProfile" class="hidden">
+            <img id="profilePhoto" alt="" referrerpolicy="no-referrer">
+            <div class="profile-meta"><strong id="profileName"></strong></div>
+            <button id="signOutBtn" class="mini-btn" type="button">Cerrar sesión</button>
+          </div>
+          <div id="authGuest" class="hidden">
+            <span>👤 Jugando como <strong>invitado</strong></span>
+            <button id="guestLoginBtn" class="mini-btn" type="button">Iniciar sesión</button>
+          </div>
         </div>
-        <div id="authProfile" class="hidden">
-          <img id="profilePhoto" alt="" referrerpolicy="no-referrer">
-          <div class="profile-meta"><strong id="profileName"></strong><span id="profileEmail"></span></div>
-          <button id="signOutBtn" class="mini-btn" type="button">Cerrar sesión</button>
-        </div>
-        <div id="authGuest" class="hidden">
-          <span>👤 Jugando como <strong>invitado</strong> · progreso solo en este navegador</span>
-          <button id="guestLoginBtn" class="mini-btn" type="button">Iniciar sesión</button>
-        </div>
-      </div>
-      <div class="best-score" id="bestScore"></div>
-      <div class="records" id="records"></div>
-      <div class="history" id="history"></div>
-      <div class="leaderboard" id="leaderboard"></div>
-      <button id="startBtn" class="big-btn">▶ Jugar</button>
-      <button id="shareBtn" class="ghost-btn hidden">📋 Copiar mi marca</button>
-      <p class="credit">Proyecto de <a href="https://soymr.fun" target="_blank" rel="noopener">SoyMr</a> · Sin descargas, juega en el navegador</p>
+        <div class="records" id="records"></div>
+        <div class="history" id="history"></div>
+      </section>
+      <section class="menu-panel hidden" id="panel-top">
+        <div class="leaderboard" id="leaderboard"></div>
+      </section>
+      <p class="credit">Proyecto de <a href="https://soymr.fun" target="_blank" rel="noopener">SoyMr</a></p>
     </div>
   </div>
-</div>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="config.js?v=20261224-8"></script>
-<script src="script.js?v=20261224-8"></script>
+<script src="config.js?v=20261224-9"></script>
+<script src="script.js?v=20261224-9"></script>
 </body>
 </html>

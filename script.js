@@ -805,9 +805,12 @@ function renderAuth() {
     $("profilePhoto").src = profile.picture || "";
     $("profilePhoto").style.display = profile.picture ? "" : "none";
     $("profileName").textContent = profile.name || "Mi cuenta";
-    $("profileEmail").textContent = profile.email || "";
   }
-  if (access === "choose") initGoogleButton();
+  if (access === "choose") {
+    initGoogleButton();
+    document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "profile"));
+    ["home","profile","top"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== "profile"));
+  }
 }
 function setAccess(next, nextProfile = null) {
   saveProgress(); // guarda el progreso de la cuenta saliente
@@ -909,9 +912,9 @@ async function renderLeaderboard() {
     const snap = await fb.fsMod.getDocs(q);
     leaderboardCache = snap.docs.map((d) => d.data());
     box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
-      ? "<ol>" + leaderboardCache.map((r) =>
-          `<li>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : ""}` +
-          `<span>${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
+      ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
+          `<li><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+          `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
   } catch {
     box.innerHTML = `<h3>🌎 Top global</h3>${localRow ? `<ol>${localRow}</ol>` : ""}
@@ -937,6 +940,11 @@ async function syncLeaderboard() {
   } catch { /* sin red o sin permisos: el juego sigue igual */ }
 }
 
+document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("click", () => {
+  document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b === btn));
+  ["home","profile","top"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== btn.dataset.tab));
+  if (btn.dataset.tab === "top") renderLeaderboard();
+}));
 applyMode();
 renderStart();
 hud();

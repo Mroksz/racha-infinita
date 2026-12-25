@@ -186,3 +186,19 @@ body.pc .sheet{border-radius:28px}
 .leaderboard li img{width:24px;height:24px;border-radius:50%;vertical-align:-6px;margin-right:8px;object-fit:cover}
 .leaderboard li.me{color:#fbbf24}
 .leaderboard .empty{color:rgba(255,255,255,.55);font-size:.9rem;margin:4px 0}
+
+/* Menú principal limpio: Inicio / Perfil / Top global */
+.menu-tabs{display:flex;gap:8px;margin:16px 0 6px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:5px}
+.menu-tab{flex:1;border:0;background:transparent;color:var(--muted);border-radius:999px;padding:11px 6px;font-weight:900;font-size:.95rem;cursor:pointer}
+.menu-tab.active{background:linear-gradient(90deg,var(--accent),var(--pink));color:#fff;box-shadow:0 8px 22px rgba(236,72,153,.35)}
+.menu-panel{padding:8px 0 2px}
+#panel-home .big-btn{margin-top:14px;font-size:1.35rem;padding:20px}
+.sheet-logo{font-size:2.8rem}.sheet h2{font-size:1.9rem;margin:2px 0}
+#overlayText{margin:4px 0 0}
+.profile-meta strong{font-size:1.15rem}
+.top-list{list-style:none;padding:0!important}
+.top-list li{display:flex;align-items:center;gap:10px;padding:10px 12px;margin-bottom:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:16px;line-height:1.2}
+.top-list em{font-style:normal;font-weight:1000;min-width:34px;text-align:center;font-size:1.1rem}
+.top-list img,.avatar-fallback{width:38px!important;height:38px;border-radius:50%;object-fit:cover;display:grid;place-items:center;background:rgba(255,255,255,.12);font-size:1.1rem}
+.top-name{flex:1;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top-list b{color:#fbbf24;white-space:nowrap}
