@@ -145,7 +145,8 @@ function fail(msg) {
 }
 function cleanup() { if (S.cleanup) { try { S.cleanup(); } catch {} S.cleanup = null; } }
 
-const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold"];
+const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold",
+  "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "cards"];
 function nextRound() {
   if (!S.playing) return;
   S.round++; S.locked = false;
@@ -154,7 +155,10 @@ function nextRound() {
   S.lastType = type;
   hud();
   ({ tap: gameTap, swipe: gameSwipe, color: gameColor, math: gameMath,
-     odd: gameOdd, timing: gameTiming, memory: gameMemory, hold: gameHold })[type]();
+     odd: gameOdd, timing: gameTiming, memory: gameMemory, hold: gameHold,
+     reaction: gameReaction, order: gameOrder, truefalse: gameTrueFalse,
+     pair: gamePair, rhythm: gameRhythm, safe: gameSafe, word: gameWord,
+     cards: gameCards })[type]();
 }
 
 /* ---------- Mini-retos ---------- */
@@ -328,6 +332,182 @@ function gameHold() {
   document.addEventListener("keydown", kd); document.addEventListener("keyup", ku);
   S.cleanup = () => { cancelAnimationFrame(raf); document.removeEventListener("keydown", kd); document.removeEventListener("keyup", ku); };
   startTimer(baseTime() + 2);
+}
+
+function gameReaction() {
+  const area = setCard("⚡ REACCIÓN", "Espera la señal…", "¡No toques antes de que se ponga verde!");
+  area.innerHTML = `<button class="react-pad wait" id="reactPad">🛑<span>Espera…</span></button>`;
+  const pad = $("reactPad");
+  S.locked = true; // sin temporizador hasta la señal
+  let ready = false, shownAt = 0;
+  const signal = setTimeout(() => {
+    if (!S.playing) return;
+    ready = true; shownAt = performance.now(); S.locked = false;
+    pad.className = "react-pad go"; pad.innerHTML = "🟢<span>¡TOCA!</span>";
+    $("cardTitle").textContent = "¡AHORA!";
+    beep(980, .14, "triangle", .16); buzz(30);
+    startTimer(clamp(2.6 - S.level * 0.12, 1.4, 2.6));
+  }, 900 + rand(1900));
+  const tap = (e) => {
+    e.preventDefault();
+    if (!ready) {
+      clearTimeout(signal); S.locked = false;
+      fail("⚡ ¡Te adelantaste! Espera la señal"); return;
+    }
+    if (S.locked) return;
+    const ms = Math.round(performance.now() - shownAt);
+    toast(`⚡ Reaccionaste en ${ms} ms`);
+    win(ms < 350 ? 160 : ms < 600 ? 130 : 110);
+  };
+  const key = (e) => { if (e.code === "Space" && !e.repeat) tap(e); };
+  pad.addEventListener("pointerdown", tap);
+  document.addEventListener("keydown", key);
+  S.cleanup = () => { clearTimeout(signal); document.removeEventListener("keydown", key); };
+}
+function gameOrder() {
+  const count = S.level >= 4 ? 6 : 5;
+  const nums = shuffle(Array.from({ length: 30 }, (_, i) => i + 1)).slice(0, count);
+  const sorted = [...nums].sort((a, b) => a - b);
+  let step = 0;
+  const area = setCard("🔢 ORDENA", "Toca de menor a mayor", "En orden, sin equivocarte");
+  area.innerHTML = `<div class="count-badge" id="orderCount">Van 0 / ${count}</div>
+    <div class="grid-odd order-grid">${nums.map(n => `<button data-n="${n}">${n}</button>`).join("")}</div>`;
+  area.querySelectorAll("button").forEach(btn => btn.addEventListener("pointerdown", () => {
+    if (S.locked || btn.disabled) return;
+    if (Number(btn.dataset.n) !== sorted[step]) { fail(`🔢 Seguía el ${sorted[step]}`); return; }
+    btn.disabled = true; btn.classList.add("done"); sfx.tap(); buzz(10); step++;
+    $("orderCount").textContent = `Van ${step} / ${count}`;
+    if (step >= count) win(140);
+  }));
+  startTimer(baseTime() + 2);
+}
+function gameTrueFalse() {
+  const kind = pick(["math", "compare", "fact"]);
+  let statement, answer;
+  if (kind === "math") {
+    const a = 3 + rand(20 + S.level * 3), b = 3 + rand(20);
+    const shown = Math.random() < 0.5 ? a + b : a + b + pick([-3, -1, 1, 2, 5]);
+    statement = `${a} + ${b} = ${shown}`; answer = shown === a + b;
+  } else if (kind === "compare") {
+    const a = 10 + rand(90), b = 10 + rand(90);
+    const gt = Math.random() < 0.5;
+    statement = `${a} ${gt ? ">" : "<"} ${b}`; answer = gt ? a > b : a < b;
+    if (a === b) { statement = `${a} = ${b}`; answer = true; }
+  } else {
+    const facts = [
+      ["Un año tiene 12 meses", true], ["La semana tiene 8 días", false],
+      ["El agua hierve a 100 °C", true], ["Un triángulo tiene 4 lados", false],
+      ["México está en América", true], ["El Sol sale por el oeste", false],
+      ["Una hora tiene 60 minutos", true], ["Los peces respiran aire como nosotros", false],
+      ["El hielo es agua congelada", true], ["La Luna es una estrella", false]
+    ];
+    [statement, answer] = pick(facts);
+  }
+  const area = setCard("✅ VERDAD O MENTIRA", statement, "¿Verdadero o falso? ¡Rápido!");
+  area.innerHTML = `<div class="big-emoji">🤔</div>
+    <div class="options">
+      <button class="opt" data-v="true">✅ Verdadero<small>tecla 1</small></button>
+      <button class="opt" data-v="false">❌ Falso<small>tecla 2</small></button>
+    </div>`;
+  bindOptions(area, (el) => (el.dataset.v === "true") === answer,
+    answer ? "✅ ¡Era verdadero!" : "❌ ¡Era falso!");
+  startTimer(baseTime() - 1);
+}
+function gamePair() {
+  const pool = ["🍕", "🎮", "🚗", "🐱", "🌵", "🎧", "⚽", "🍩", "🚀", "🎸", "🦊", "🍓"];
+  const chosen = shuffle(pool).slice(0, 7);
+  const target = pick(chosen);
+  const cards = shuffle([...chosen, target]);
+  let found = 0;
+  const area = setCard("🃏 PAREJA", "Encuentra la pareja idéntica", "Dos cartas son iguales: toca ambas");
+  area.innerHTML = `<div class="grid-odd">${cards.map(e =>
+    `<button data-e="${e}">${e}</button>`).join("")}</div>`;
+  area.querySelectorAll("button").forEach(btn => btn.addEventListener("pointerdown", () => {
+    if (S.locked || btn.disabled) return;
+    if (btn.dataset.e !== target) { fail("🃏 Esa no tenía pareja"); return; }
+    btn.disabled = true; btn.classList.add("done"); sfx.tap(); buzz(10); found++;
+    if (found >= 2) win(130);
+  }));
+  startTimer(baseTime() + 2);
+}
+function gameRhythm() {
+  const beats = clamp(3 + Math.floor(S.level / 2), 3, 6);
+  const area = setCard("🥁 RITMO", "Escucha el ritmo…", "Cuenta los golpes y repítelos tocando");
+  area.innerHTML = `<div class="big-emoji" id="drum">🥁</div>
+    <div class="count-badge" id="beatCount">👂 Escuchando…</div>
+    <button class="action-btn" id="beatBtn" disabled>TOCA EL RITMO</button>`;
+  S.locked = true; // sin temporizador mientras suena
+  const drum = $("drum");
+  for (let i = 0; i < beats; i++) setTimeout(() => {
+    if (!S.playing) return;
+    drum.classList.remove("pulse"); void drum.offsetWidth; drum.classList.add("pulse");
+    beep(420 + i * 60, .16, "sine", .2); buzz(35);
+  }, 500 + i * 520);
+  setTimeout(() => {
+    if (!S.playing) return;
+    $("cardTitle").textContent = `¡Repite los ${beats} golpes!`;
+    let taps = 0;
+    const btn = $("beatBtn"); btn.disabled = false;
+    $("beatCount").textContent = `Golpes: 0 / ${beats}`;
+    const tap = (e) => {
+      e.preventDefault(); if (S.locked) return;
+      taps++; beep(520 + taps * 60, .13, "sine", .18); buzz(20);
+      drum.classList.remove("pulse"); void drum.offsetWidth; drum.classList.add("pulse");
+      $("beatCount").textContent = `Golpes: ${taps} / ${beats}`;
+      if (taps >= beats) win(140);
+    };
+    const key = (e) => { if (e.code === "Space" && !e.repeat) tap(e); };
+    btn.addEventListener("pointerdown", tap);
+    document.addEventListener("keydown", key);
+    S.cleanup = () => document.removeEventListener("keydown", key);
+    S.locked = false;
+    startTimer(baseTime() + 1);
+  }, 500 + beats * 520 + 300);
+}
+function gameSafe() {
+  const total = 9, safeIdx = rand(total);
+  const area = setCard("💣 ESQUIVA", "¡Toca la única zona segura!", "Todo lo demás explota 💥");
+  area.innerHTML = `<div class="grid-odd safe-grid">${Array.from({ length: total }, (_, i) =>
+    `<button data-safe="${i === safeIdx}">${i === safeIdx ? "🟢" : "💣"}</button>`).join("")}</div>`;
+  area.querySelectorAll("button").forEach(btn => btn.addEventListener("pointerdown", () =>
+    btn.dataset.safe === "true" ? win(120) : fail("💥 ¡Boom! Esa era una bomba")));
+  startTimer(clamp(baseTime() - 2, 2.6, 7.5));
+}
+function gameWord() {
+  const words = [
+    ["FUTBOL", "⚽"], ["MUSICA", "🎵"], ["PLAYA", "🏖️"], ["PERRO", "🐶"],
+    ["LIBRO", "📚"], ["CIELO", "☁️"], ["FUEGO", "🔥"], ["RELOJ", "⏰"],
+    ["FLOR", "🌸"], ["TREN", "🚆"], ["QUESO", "🧀"], ["LUNA", "🌙"]
+  ];
+  const [word, emoji] = pick(words);
+  const idx = 1 + rand(word.length - 2);
+  const letter = word[idx];
+  const wrong = shuffle("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").filter(c => c !== letter)).slice(0, 2);
+  const opts = shuffle([letter, ...wrong]);
+  const shown = word.split("").map((c, i) => i === idx ? "_" : c).join(" ");
+  const area = setCard("🔤 PALABRA", `Completa: ${shown}`, `${emoji} ¿Qué letra falta?`);
+  area.innerHTML = `<div class="big-emoji">${emoji}</div>
+    <div class="options three">${opts.map((o, i) =>
+      `<button class="opt" data-v="${o}">${o}<small>tecla ${i + 1}</small></button>`).join("")}</div>`;
+  bindOptions(area, (el) => el.dataset.v === letter, `🔤 Era ${word}`);
+  startTimer(baseTime());
+}
+function gameCards() {
+  const suits = ["♠️", "♥️", "♦️", "♣️"];
+  const label = (v) => v === 1 ? "A" : v === 11 ? "J" : v === 12 ? "Q" : v === 13 ? "K" : String(v);
+  const current = 2 + rand(11); // 2..12, siempre hay mayor y menor posibles
+  let next = 1 + rand(13);
+  if (next === current) next = current === 13 ? 12 : current + 1;
+  const isHigher = next > current;
+  const area = setCard("🂡 CARTAS", "¿La siguiente carta es mayor o menor?", "El As vale 1 y la K vale 13");
+  area.innerHTML = `<div class="playing-card">${label(current)}<span>${pick(suits)}</span></div>
+    <div class="options">
+      <button class="opt" data-v="higher">⬆️ Mayor<small>tecla 1</small></button>
+      <button class="opt" data-v="lower">⬇️ Menor<small>tecla 2</small></button>
+    </div>`;
+  bindOptions(area, (el) => (el.dataset.v === "higher") === isHigher,
+    `🂡 Salió ${label(next)}: era ${isHigher ? "mayor" : "menor"}`);
+  startTimer(baseTime() - 1);
 }
 function bindOptions(area, isRight, failMsg) {
   const btns = [...area.querySelectorAll(".opt")];

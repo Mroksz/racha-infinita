@@ -15,7 +15,7 @@ Proyecto de [SoyMr](https://soymr.fun).
 - El **combo** multiplica tus puntos hasta x5 según tu racha.
 - Tu récord, mejor racha, nivel máximo, monedas y partidas se guardan en tu navegador (`localStorage`).
 
-## Los 8 tipos de reto
+## Los 16 tipos de reto
 
 | Reto | Qué haces |
 |---|---|
@@ -27,11 +27,19 @@ Proyecto de [SoyMr](https://soymr.fun).
 | 🎯 Precisión | Detén el marcador dentro de la zona verde |
 | 🧠 Memoria | Memoriza y repite la secuencia |
 | ✊ Aguanta | Mantén presionado y suelta en la zona verde |
+| ⚡ Reacción | Espera la señal verde y toca lo más rápido que puedas (sin adelantarte) |
+| 🔢 Ordena | Toca los números de menor a mayor, en orden |
+| ✅ Verdad o mentira | Di si la afirmación es verdadera o falsa |
+| 🃏 Pareja | Encuentra y toca las dos cartas idénticas |
+| 🥁 Ritmo | Escucha los golpes y repite el mismo número de toques |
+| 💣 Esquiva | Toca la única zona segura entre las bombas |
+| 🔤 Palabra | Completa la palabra con la letra que falta |
+| 🂡 Cartas | Adivina si la siguiente carta es mayor o menor |
 
 ## Controles
 
 - **Táctil / mouse:** tocar, deslizar y mantener presionado.
-- **Teclado:** flechas (deslizar), `Espacio` (precisión y aguanta), `1-4` (opciones), `P` (pausa).
+- **Teclado:** flechas (deslizar), `Espacio` (precisión, aguanta, reacción y ritmo), `1-4` (opciones), `P` (pausa).
 - 🔊 Sonido con WebAudio (sin archivos), vibración en móvil y botón ❤️ estilo feed.
 
 ## Ejecutar localmente
