@@ -34,19 +34,44 @@ const isAdmin = () => access === "google" && !!profile &&
 const isTyping = (e) => !!(e.target && e.target.closest &&
   e.target.closest("input, textarea, select, [contenteditable]"));
 const GOOGLE_CLIENT_ID = "842445496017-dlvf3adtqjch8gm1domqkjgdee4vkhuk.apps.googleusercontent.com";
-let profile = store.get("profile", null);           // {name,email,picture} | null
-let access = profile ? "google" : store.get("access", "choose"); // choose|guest|google
-let guestName = store.get("guestName", "");
+let profile = store.get("profile", null);           // {name,email,picture,sub} | null
+if (!profile || !profile.email) { profile = null; store.remove("profile"); }
+let access = profile ? "google" : (store.get("access", "choose") === "guest" ? "guest" : "choose");
+let guestName = store.get("guestName", "") || "";
 let googleCredential = null; // solo en memoria, para Firebase Auth; nunca se guarda
+let accountEpoch = 0;        // invalida cargas/sincronizaciones de la cuenta anterior
+let cloudSyncTimer = 0;
+let forceProfileOnChoose = true;
 const accountId = () => (access === "google" && profile?.email)
   ? "user-" + profile.email.toLowerCase()
-  : (guestName ? "guest-" + guestName.toLowerCase() : "guest");
+  : access === "guest" ? (guestName ? "guest-" + guestName.toLowerCase() : "guest")
+  : "choose";
 const pkey = (k) => "progress-" + accountId() + "-" + k;
 function progressGet(k, d) {
+  if (access === "choose") return d; // sin cuenta nunca se muestra progreso ajeno
   const v = store.get(pkey(k), undefined);
   if (v !== undefined) return v;
-  // Migración: el progreso viejo sin cuentas pasa a ser del invitado.
-  return accountId().startsWith("guest") ? (store.get("progress-guest-" + k, undefined) ?? store.get(k, d)) : d;
+  // Migración solo para el invitado SIN nombre (progreso anterior a las cuentas).
+  // Un invitado con nombre nuevo empieza en cero: no hereda marcas de otro.
+  return access === "guest" && !guestName ? (store.get(k, d)) : d;
+}
+const displayName = () => access === "google" && profile
+  ? (profile.name || "Mi cuenta") : (guestName || "Invitado");
+const storedCloudUid = () => access === "choose" ? null : store.get("cloudUid-" + accountId(), null);
+function knownGuestUids() {
+  if (access !== "guest") return [];
+  const map = store.get("guestCloudUids", {}) || {};
+  return Array.isArray(map[guestName.toLowerCase()]) ? map[guestName.toLowerCase()] : [];
+}
+function rememberCloudUid(uid) {
+  if (!uid || access === "choose") return;
+  store.set("cloudUid-" + accountId(), uid);
+  if (access === "guest") {
+    const map = store.get("guestCloudUids", {}) || {};
+    const key = guestName.toLowerCase();
+    map[key] = [...new Set([...(Array.isArray(map[key]) ? map[key] : []), uid])];
+    store.set("guestCloudUids", map);
+  }
 }
 const progressSet = (k, v) => store.set(pkey(k), v);
 const esc = (t = "") => String(t).replace(/[&<>"']/g, (c) =>
@@ -60,10 +85,47 @@ const S = {
   bestLevel: progressGet("bestLevel", 1), games: progressGet("games", 0),
   deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true, bestAtStart: 0
 };
-function saveProgress() {
+function saveProgress(touch = false) {
+  if (access === "choose") return;
   progressSet("coins", S.coins); progressSet("best", S.best);
   progressSet("bestStreak", S.bestStreak); progressSet("bestLevel", S.bestLevel);
   progressSet("games", S.games);
+  if (touch) progressSet("updatedAt", Date.now());
+}
+function touchProgress() {
+  if (access === "choose") return;
+  progressSet("updatedAt", Date.now());
+  progressSet("lastPlayed", Date.now());
+}
+function progressSnapshot() {
+  return { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel,
+    games:S.games, lastPlayed:store.get(pkey("lastPlayed"), null),
+    updatedAt:store.get(pkey("updatedAt"), 0) || 0, history:loadHistory() };
+}
+function mergeCloudProgress(cloud) {
+  if (!cloud || access === "choose") return false;
+  const localUpdated = store.get(pkey("updatedAt"), 0) || 0;
+  const cloudUpdated = Number(cloud.updatedAt) || 0;
+  S.best = Math.max(S.best, Number(cloud.best) || 0);
+  S.bestStreak = Math.max(S.bestStreak, Number(cloud.bestStreak) || 0);
+  S.bestLevel = Math.max(S.bestLevel, Number(cloud.bestLevel) || 1);
+  S.games = Math.max(S.games, Number(cloud.games) || 0);
+  // Monedas: manda la copia más reciente (así gastar monedas no “revive” saldo viejo).
+  if (cloudUpdated > localUpdated && cloud.coins != null) S.coins = Number(cloud.coins) || 0;
+  const last = Math.max(store.get(pkey("lastPlayed"), 0) || 0, Number(cloud.lastPlayed) || 0);
+  if (last) progressSet("lastPlayed", last);
+  if (Array.isArray(cloud.history)) mergeHistory(cloud.history);
+  saveProgress(false);
+  progressSet("updatedAt", Math.max(localUpdated, cloudUpdated));
+  return true;
+}
+function scheduleCloudSync() {
+  if (access === "choose" || !window.RACHA_FIREBASE_CONFIG) return;
+  clearTimeout(cloudSyncTimer);
+  const epoch = accountEpoch;
+  cloudSyncTimer = setTimeout(() => {
+    if (epoch === accountEpoch) syncLeaderboard({ render:false });
+  }, 2500);
 }
 function loadProgress() {
   S.coins = progressGet("coins", 0); S.best = progressGet("best", 0);
@@ -236,6 +298,7 @@ function win(points = 100) {
     delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
     if (S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
   }
+  touchProgress(); scheduleCloudSync();
   hud();
   delay(nextRound, 620);
 }
@@ -954,21 +1017,35 @@ function bindOptions(area, isRight, failMsg, points = 110) {
 /* ---------- Inicio / fin / poderes ---------- */
 /* Pequeña base local: historial de partidas guardado en el navegador */
 function loadHistory() {
+  if (access === "choose") return [];
   const list = store.get(pkey("history"), undefined);
   if (Array.isArray(list)) return list;
-  if (accountId().startsWith("guest")) { // historial anterior / del invitado sin nombre
-    const old = store.get("progress-guest-history", undefined);
-    if (Array.isArray(old)) return old;
+  if (access === "guest" && !guestName) { // historial anterior a las cuentas
     try { return JSON.parse(localStorage.getItem("racha-history") || "[]"); } catch { return []; }
   }
   return [];
 }
+function mergeHistory(incoming) {
+  const keyOf = (g) => g.ts ? "ts:" + g.ts : [g.score,g.streak,g.level,g.date].join("|");
+  const byKey = new Map();
+  [...loadHistory(), ...incoming].forEach(g => { if (g && !byKey.has(keyOf(g))) byKey.set(keyOf(g), g); });
+  const list = [...byKey.values()]
+    .sort((a,b) => (Number(b.ts)||0) - (Number(a.ts)||0)).slice(0, 10);
+  progressSet("history", list);
+  return list;
+}
 function saveHistory(entry) {
-  const list = loadHistory(); list.unshift(entry);
+  const list = loadHistory(); list.unshift({ ...entry, ts: entry.ts || Date.now() });
   progressSet("history", list.slice(0, 10));
   return list;
 }
 function renderStart() {
+  if (access === "choose") {
+    $("bestScore").innerHTML = `🔐 Elige tu cuenta<b>—</b><span style="font-size:.9rem">Tu progreso se guarda separado por usuario.</span>`;
+    $("history").innerHTML = ""; $("records").innerHTML = "";
+    $("profileStats").innerHTML = "";
+    renderAuth(); renderLeaderboard(); return;
+  }
   $("bestScore").innerHTML = S.best > 0
     ? `🏆 Tu máximo de puntos<b>${S.best}</b>`
     : `🏆 Tu máximo de puntos<b>—</b><span style="font-size:.9rem">Aún no juegas. ¡A poner la primera marca!</span>`;
@@ -999,7 +1076,7 @@ function startGame() {
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
     bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
   S.bestAtStart = S.best;
-  S.games++; progressSet("games", S.games); progressSet("lastPlayed", Date.now()); syncLeaderboard();
+  S.games++; progressSet("games", S.games); touchProgress(); syncLeaderboard({ render:false });
   shownScore = 0; unlockAudio(); sfx.good();
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
@@ -1015,7 +1092,7 @@ function gameOver() {
   S.best = Math.max(S.best, S.score);
   S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
   S.bestLevel = Math.max(S.bestLevel, S.level);
-  saveProgress();
+  saveProgress(true);
   progressSet("lastPlayed", Date.now());
   saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level,
     date: new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" }) });
@@ -1033,7 +1110,7 @@ function gameOver() {
 function spend(cost, fn, msg) {
   if (!S.playing || S.locked || S.paused) return;
   if (S.coins < cost) { toast(`🪙 Te faltan monedas (${cost})`); sfx.bad(); return; }
-  S.coins -= cost; progressSet("coins", S.coins); fn(); toast(msg); sfx.coin(); hud();
+  S.coins -= cost; progressSet("coins", S.coins); fn(); touchProgress(); scheduleCloudSync(); toast(msg); sfx.coin(); hud();
 }
 $("shieldBtn").addEventListener("click", () => {
   if (S.shield) { toast("🛡️ Ya tienes escudo activo"); return; }
@@ -1049,7 +1126,7 @@ $("likeBtn").addEventListener("click", () => {
   if (!S.playing || S.paused) return;
   S.likes++; sfx.tap(); burst("❤️");
   if (S.likes % 10 === 0) {
-    S.coins += 8; progressSet("coins", S.coins);
+    S.coins += 8; progressSet("coins", S.coins); touchProgress(); scheduleCloudSync();
     if (!S.locked && S.deadline > performance.now()) { S.deadline += 2000; S.duration += 2000; }
     toast("❤️ ¡Apoyo x10! +8🪙 y +2s"); sfx.coin();
   }
@@ -1101,6 +1178,11 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ---------- Acceso con Google / invitado ---------- */
+const MENU_PANELS = ["home","profile","top","manual","admin"];
+function showPanel(tab) {
+  document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  MENU_PANELS.forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== tab));
+}
 function renderAuth() {
   $("authChoose").classList.toggle("hidden", access !== "choose");
   $("authProfile").classList.toggle("hidden", access !== "google");
@@ -1112,61 +1194,80 @@ function renderAuth() {
     $("profilePhoto").src = profile.picture || "";
     $("profilePhoto").style.display = profile.picture ? "" : "none";
     $("profileName").textContent = (profile.name || "Mi cuenta") + (isAdmin() ? " 🛡️ Admin" : "");
+  } else {
+    // Nada del usuario anterior queda visible al cerrar sesión / cambiar de cuenta.
+    $("profilePhoto").removeAttribute("src"); $("profilePhoto").style.display = "none";
+    $("profileName").textContent = "";
   }
   $("adminTab").classList.toggle("hidden", !isAdmin());
-  if (!isAdmin() && !$("panel-admin").classList.contains("hidden")) {
-    document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "home"));
-    ["home","profile","top","admin"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== "home"));
+  if (!isAdmin()) {
+    clearAdminData();
+    if (!$("panel-admin").classList.contains("hidden")) showPanel(access === "choose" ? "profile" : "home");
   }
   if (access === "guest") {
     $("guestNameLabel").textContent = guestName || "Invitado";
     $("guestNameEdit").value = guestName || "";
+  } else {
+    $("guestNameLabel").textContent = "Invitado"; $("guestNameEdit").value = "";
   }
   if (access === "choose") {
-    $("guestNameInput").value = guestName || "";
+    $("guestNameInput").value = ""; // no precargar el nombre del usuario anterior
     initGoogleButton();
-    document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "profile"));
-    ["home","profile","top","admin"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== "profile"));
+    if (forceProfileOnChoose) { showPanel("profile"); forceProfileOnChoose = false; }
   }
 }
 function setAccess(next, nextProfile = null, saveOutgoing = true) {
-  // Guarda el progreso saliente, pero nunca desde "choose": ahí S no es de
-  // ninguna cuenta y pisaría el progreso guardado del invitado entrante.
-  if (saveOutgoing && access !== "choose") saveProgress();
+  // Guarda el progreso saliente bajo SU cuenta antes de cambiar.
+  if (saveOutgoing && access !== "choose") saveProgress(false);
+  clearTimeout(cloudSyncTimer);
+  accountEpoch++; // cargas/sincronizaciones en curso de la cuenta anterior se descartan
   access = next; profile = nextProfile;
+  if (next !== "google") googleCredential = null;
+  if (next === "choose") forceProfileOnChoose = true;
   store.set("access", access);
   if (profile) store.set("profile", profile); else store.remove("profile");
-  loadProgress();
+  loadProgress(); // choose = ceros; google/invitado = solo su propio progreso
+  closePlayerCard({ save:false }); closeAdminDetail();
+  if (!isAdmin()) clearAdminData();
   renderStart(); hud();
 }
 function enterGuest(name) {
   const clean = (name || "").trim().slice(0, 24);
-  if (clean && clean !== guestName) {
-    if (access !== "choose") saveProgress();
-    const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
-    guestName = clean; store.set("guestName", guestName);
-    access = "guest";
-    // Solo hereda el progreso anterior si ese nombre no tenía progreso propio;
-    // si ya tenía, se respeta el suyo (antes setAccess lo sobrescribía).
-    if (progressGet("best", 0) === 0 && progressGet("games", 0) === 0 && prev.best > 0) {
-      Object.assign(S, prev); saveProgress();
-    }
-    setAccess("guest", null, false);
-  } else {
-    if (clean) { guestName = clean; store.set("guestName", guestName); }
-    setAccess("guest");
+  const outgoingAccess = access, outgoingGuestName = guestName;
+  if (outgoingAccess !== "choose") saveProgress(false);
+  const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
+  const prevLast = outgoingAccess === "guest" ? store.get(pkey("lastPlayed"), null) : null;
+  // Solo hereda quien jugaba como invitado SIN nombre y ahora se pone uno.
+  // Cambiar de un nombre a otro, o venir de Google, jamás copia progreso ajeno.
+  const mayInherit = outgoingAccess === "guest" && !outgoingGuestName && !!clean;
+  clearTimeout(cloudSyncTimer); accountEpoch++;
+  guestName = clean; store.set("guestName", guestName);
+  access = "guest"; profile = null; googleCredential = null;
+  store.set("access", "guest"); store.remove("profile");
+  loadProgress();
+  if (mayInherit && S.best === 0 && S.games === 0 && S.coins === 0 &&
+      (prev.best > 0 || prev.games > 0 || prev.coins > 0)) {
+    Object.assign(S, prev);
+    if (prevLast) progressSet("lastPlayed", prevLast);
+    saveProgress(true);
   }
+  closePlayerCard({ save:false }); closeAdminDetail(); clearAdminData();
+  renderStart(); hud();
   toast("👤 Jugando como " + (guestName || "invitado"));
-  syncLeaderboard();
+  const epoch = accountEpoch;
+  loadCloudProgress().then(() => { if (epoch === accountEpoch) syncLeaderboard(); });
 }
 $("guestBtn").addEventListener("click", () => enterGuest($("guestNameInput").value));
 $("guestNameSave").addEventListener("click", () => { enterGuest($("guestNameEdit").value); toast("✅ Nombre guardado: " + (guestName || "Invitado")); });
-$("guestLoginBtn").addEventListener("click", () => setAccess("choose"));
+$("guestLoginBtn").addEventListener("click", () => { saveProgress(false); setAccess("choose", null, false); });
 $("signOutBtn").addEventListener("click", async () => {
+  const epoch = accountEpoch;
+  saveProgress(false); // el progreso queda guardado bajo esta cuenta
   googleCredential = null;
   try { const fb = await firebaseReady(); if (fb) await fb.authMod.signOut(fb.auth); } catch {}
   try { window.google?.accounts?.id?.disableAutoSelect(); } catch {}
-  setAccess("choose");
+  if (epoch !== accountEpoch) return; // ya entró otra cuenta mientras tanto
+  setAccess("choose", null, false);
   toast("Sesión cerrada");
 });
 function decodeJwt(token) {
@@ -1188,11 +1289,22 @@ function initGoogleButton() {
           callback: (res) => {
             try {
               const data = decodeJwt(res.credential);
-              if (!data.email) throw new Error("sin correo");
+              if (!data.email || data.email_verified === false) throw new Error("sin correo verificado");
+              const nextProfile = { name: data.name || "", email: String(data.email).toLowerCase(),
+                picture: data.picture || "", sub: data.sub || "" };
               googleCredential = res.credential;
-              setAccess("google", { name: data.name || "", email: data.email, picture: data.picture || "" });
+              if (access === "google" && profile &&
+                  String(profile.email).toLowerCase() === nextProfile.email) {
+                profile = nextProfile; store.set("profile", profile); renderStart(); hud();
+              } else {
+                // Otra cuenta: se guarda la saliente y se carga SOLO la de esta.
+                setAccess("google", nextProfile);
+              }
               toast("👋 ¡Hola, " + (data.given_name || data.name || "") + "!");
-              loadCloudProgress().then(() => syncLeaderboard());
+              const epoch = accountEpoch;
+              loadCloudProgress({ notify:true }).then(() => {
+                if (epoch === accountEpoch) syncLeaderboard();
+              });
             } catch { msg.textContent = "⚠️ No se pudo leer tu cuenta de Google. Intenta de nuevo o entra como invitado."; }
           }
         });
@@ -1226,141 +1338,346 @@ function firebaseReady() {
   })();
   return fbPromise;
 }
-async function firebaseUser() {
+let firebaseQueue = Promise.resolve();
+function firebaseUser() {
+  if (access === "choose" || !window.RACHA_FIREBASE_CONFIG) return Promise.resolve(null);
+  // Serializado: un cambio de cuenta nunca se cruza con el login anterior.
+  const run = () => resolveFirebaseUser();
+  const promise = firebaseQueue.then(run, run);
+  firebaseQueue = promise.catch(() => {});
+  return promise;
+}
+async function resolveFirebaseUser() {
   const fb = await firebaseReady(); if (!fb) return null;
-  const current = fb.auth.currentUser;
-  // La sesión Firebase debe coincidir con el acceso actual: si quedó la
-  // anónima de invitado y entras con Google (o al revés), el progreso se
-  // escribía en el uid equivocado y se cruzaban las cuentas.
-  if (current && ((access === "guest" && current.isAnonymous) ||
-                  (access === "google" && !current.isAnonymous))) {
+  const epoch = accountEpoch, expectedAccess = access;
+  const expectedEmail = access === "google" && profile ? String(profile.email).toLowerCase() : "";
+  const stillCurrent = () => epoch === accountEpoch && access === expectedAccess &&
+    (expectedAccess !== "google" || String(profile?.email || "").toLowerCase() === expectedEmail);
+  let current = fb.auth.currentUser;
+  if (expectedAccess === "google") {
+    // La sesión Firebase debe ser DE ESTA cuenta Google. Antes bastaba con que
+    // no fuera anónima: al entrar con otro usuario se seguía usando el uid del
+    // anterior y su progreso aparecía arriba / se sobrescribía.
+    if (current && !current.isAnonymous &&
+        String(current.email || "").toLowerCase() === expectedEmail) {
+      rememberCloudUid(current.uid);
+      return { fb, user: current };
+    }
+    if (current) { try { await fb.authMod.signOut(fb.auth); } catch {} }
+    if (!stillCurrent()) return null;
+    if (!googleCredential) return { fb, user: null }; // sesión restaurada: falta entrar de nuevo
+    const cred = fb.authMod.GoogleAuthProvider.credential(googleCredential);
+    const { user } = await fb.authMod.signInWithCredential(fb.auth, cred);
+    if (!stillCurrent()) return null;
+    if (String(user.email || "").toLowerCase() !== expectedEmail) {
+      try { await fb.authMod.signOut(fb.auth); } catch {}
+      return { fb, user: null };
+    }
+    rememberCloudUid(user.uid);
+    return { fb, user };
+  }
+  // Invitado: cada nombre tiene su propio usuario anónimo en la nube.
+  const desiredUid = storedCloudUid();
+  if (current?.isAnonymous && (!desiredUid || current.uid === desiredUid)) {
+    rememberCloudUid(current.uid);
     return { fb, user: current };
   }
   if (current) { try { await fb.authMod.signOut(fb.auth); } catch {} }
-  if (!googleCredential) {
-    if (access === "guest") {
-      const { user } = await fb.authMod.signInAnonymously(fb.auth);
-      return { fb, user };
-    }
-    return { fb, user: null }; // sesión restaurada: falta entrar de nuevo
-  }
-  const cred = fb.authMod.GoogleAuthProvider.credential(googleCredential);
-  const { user } = await fb.authMod.signInWithCredential(fb.auth, cred);
+  if (!stillCurrent()) return null;
+  const { user } = await fb.authMod.signInAnonymously(fb.auth);
+  if (!stillCurrent()) return null;
+  rememberCloudUid(user.uid);
   return { fb, user };
 }
 let leaderboardCache = null, leaderboardToken = 0;
+let selectedPlayerKey = null;
+const playerKeyOf = (r) => r?.uid ? "uid:" + r.uid : "local:" + (r?.name || "");
+const isOwnRow = (r) => !!r && (r.isMe === true ||
+  (r.uid && r.uid === storedCloudUid()) ||
+  (access === "guest" && r.uid && knownGuestUids().includes(r.uid)));
+function closePlayerCard({ save = true } = {}) {
+  const card = $("playerCard");
+  if (!card || card.classList.contains("hidden")) { selectedPlayerKey = null; return; }
+  const wasOwn = card.dataset.own === "1";
+  const sheet = document.querySelector(".sheet");
+  const scrollTop = sheet ? sheet.scrollTop : 0; // cerrar no debe mover la lista
+  card.classList.add("hidden"); card.innerHTML = ""; delete card.dataset.own;
+  selectedPlayerKey = null;
+  document.querySelectorAll(".top-row").forEach(row => {
+    row.classList.remove("selected"); row.setAttribute("aria-expanded", "false");
+  });
+  if (sheet) sheet.scrollTop = scrollTop;
+  if (save && wasOwn && access !== "choose") {
+    saveProgress(false); syncLeaderboard({ render:false }); // queda guardado al volver
+  }
+}
 async function renderLeaderboard() {
   const token = ++leaderboardToken;
   const box = $("leaderboard");
-  const localRow = S.best > 0
-    ? `<li class="me"><span>${esc(access === "google" && profile ? (profile.name || "Tú") : (guestName || "Invitado"))} (tú)</span><b>${S.best} pts</b></li>` : "";
+  const localRow = access !== "choose" && S.best > 0
+    ? { uid: storedCloudUid(), isMe:true, name: displayName(), photo: access === "google" && profile ? profile.picture : "",
+        best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
+        lastPlayed:store.get(pkey("lastPlayed"), null) } : null;
+  const localHtml = localRow
+    ? `<ol class="top-list"><li class="top-row me" data-key="${esc(playerKeyOf(localRow))}"><em>🏆</em>` +
+      `${localRow.photo ? `<img src="${esc(localRow.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+      `<span class="top-name">${esc(localRow.name)} (tú)</span><b>${localRow.best} pts</b></li></ol>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
-    box.innerHTML = `<h3>🌎 Top global</h3>
-      ${localRow ? `<ol>${localRow}</ol>` : ""}
+    leaderboardCache = localRow ? [localRow] : [];
+    box.innerHTML = `<h3>🌎 Top global</h3>${localHtml}
       <p class="empty">La tabla global se activa al conectar Firebase. Por ahora tu récord vive en este navegador.</p>`;
+    bindTopRows(box);
     return;
   }
-  box.innerHTML = `<h3>🌎 Top global</h3><p class="empty">Cargando tabla…</p>`;
+  if (!leaderboardCache) box.innerHTML = `<h3>🌎 Top global</h3><p class="empty">Cargando tabla…</p>`;
   try {
     const fb = await firebaseReady();
     const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
-      fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(10));
+      fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(25));
     const snap = await fb.fsMod.getDocs(q);
     if (token !== leaderboardToken) return; // una carga más nueva ya ganó
-    leaderboardCache = snap.docs.map((d) => d.data());
-    const myName = access === "google" && profile ? (profile.name || "Tú") : (guestName || "Invitado");
-    if (S.best > 0 && !leaderboardCache.some((r) => r.name === myName && Number(r.best) >= S.best)) {
-      leaderboardCache.push({ name: myName + " (tú)", photo: access === "google" && profile ? profile.picture : "", best: S.best });
-      leaderboardCache.sort((a, b) => (Number(b.best) || 0) - (Number(a.best) || 0));
-      leaderboardCache = leaderboardCache.slice(0, 10);
+    let rows = snap.docs.map((d) => ({ ...d.data(), uid:d.id }));
+    // Colapsa uids anónimos viejos del mismo invitado en este navegador.
+    const known = new Set(knownGuestUids());
+    if (known.size > 1) {
+      const mine = rows.filter(r => known.has(r.uid));
+      if (mine.length > 1) {
+        const keep = mine.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0))[0];
+        rows = rows.filter(r => !known.has(r.uid) || r.uid === keep.uid);
+      }
     }
+    const ownIdx = rows.findIndex(r => isOwnRow(r));
+    if (localRow) {
+      if (ownIdx >= 0) {
+        const cloud = rows[ownIdx];
+        rows[ownIdx] = { ...cloud, isMe:true, name: displayName(),
+          photo: localRow.photo || cloud.photo || "",
+          best: Math.max(Number(cloud.best) || 0, S.best),
+          streak: Math.max(Number(cloud.streak) || 0, S.bestStreak),
+          level: Math.max(Number(cloud.level) || 1, S.bestLevel),
+          games: Math.max(Number(cloud.games) || 0, S.games), coins:S.coins,
+          lastPlayed: Math.max(Number(cloud.lastPlayed) || 0, Number(localRow.lastPlayed) || 0) || null };
+        if (rows[ownIdx].best > S.best) { // la nube traía una marca mayor: se adopta
+          S.best = rows[ownIdx].best; S.bestStreak = rows[ownIdx].streak;
+          S.bestLevel = rows[ownIdx].level; S.games = rows[ownIdx].games; saveProgress(false);
+        }
+      } else {
+        rows.push(localRow);
+      }
+    }
+    // Siempre de mayor a menor puntos, también tras fusionar tu fila local.
+    rows.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0) ||
+      (Number(b.lastPlayed)||0) - (Number(a.lastPlayed)||0) ||
+      String(a.name||"").localeCompare(String(b.name||"")));
+    leaderboardCache = rows.slice(0, 10);
     box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
       ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
-          `<li class="top-row" data-i="${i}" role="button" tabindex="0" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
-          `<span class="top-name">${esc(r.name || "Jugador")}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
+          `<li class="top-row${isOwnRow(r) ? " me" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+          `<span class="top-name">${esc(r.name || "Jugador")}${isOwnRow(r) ? " (tú)" : ""}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
-    box.querySelectorAll(".top-row").forEach((row) => row.addEventListener("click", () => showPlayer(leaderboardCache[Number(row.dataset.i)])));
+    bindTopRows(box);
+    // Si la tarjeta de estadísticas estaba abierta, se actualiza sin cerrarse;
+    // si ese jugador ya no está en el top, se cierra limpio.
+    if (selectedPlayerKey) {
+      const current = leaderboardCache.find(r => playerKeyOf(r) === selectedPlayerKey);
+      if (current) showPlayer(current, { toggle:false, keepScroll:true });
+      else closePlayerCard({ save:false });
+    }
   } catch {
-    box.innerHTML = `<h3>🌎 Top global</h3>${localRow ? `<ol>${localRow}</ol>` : ""}
+    if (token !== leaderboardToken) return;
+    leaderboardCache = localRow ? [localRow] : [];
+    box.innerHTML = `<h3>🌎 Top global</h3>${localHtml}
       <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
+    bindTopRows(box);
   }
 }
-function showPlayer(r) {
+function bindTopRows(box) {
+  box.querySelectorAll(".top-row").forEach((row) => {
+    const open = () => {
+      const r = leaderboardCache?.[Number(row.dataset.i)] ||
+        leaderboardCache?.find(x => playerKeyOf(x) === row.dataset.key);
+      if (r) showPlayer(r);
+    };
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    });
+  });
+}
+function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   if (!r) return;
+  const key = playerKeyOf(r);
+  if (toggle && selectedPlayerKey === key &&
+      !$("playerCard").classList.contains("hidden")) {
+    closePlayerCard(); // volver a tocar la misma fila cierra y guarda
+    return;
+  }
+  selectedPlayerKey = key;
+  const own = isOwnRow(r);
+  const data = own ? { ...r, name: displayName(), best:S.best, streak:S.bestStreak,
+    level:S.bestLevel, games:S.games, coins:S.coins,
+    lastPlayed:store.get(pkey("lastPlayed"), null) } : r;
   const card = $("playerCard");
+  const sheet = document.querySelector(".sheet");
+  const scrollTop = sheet ? sheet.scrollTop : 0;
   let last = "—";
-  const ts = r.lastPlayed || (r.updatedAt && r.updatedAt.toDate ? r.updatedAt.toDate().getTime() : null);
+  const ts = data.lastPlayed || (data.updatedAt && data.updatedAt.toDate ? data.updatedAt.toDate().getTime() : null);
   if (ts) last = new Date(ts).toLocaleString("es-MX", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" });
+  card.dataset.own = own ? "1" : "0";
   card.innerHTML =
-    `<div class="player-head">${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}<strong>${esc(r.name || "Jugador")}</strong></div>` +
+    `<button type="button" class="player-close" aria-label="Cerrar estadísticas">✕</button>` +
+    `<div class="player-head">${data.photo ? `<img src="${esc(data.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}<strong>${esc(data.name || "Jugador")}${own ? " (tú)" : ""}</strong></div>` +
     `<div class="profile-stats">` +
-    `<div><span>🏆 Récord</span><b>${Number(r.best) || 0} pts</b></div>` +
-    `<div><span>🔥 Mejor racha</span><b>${Number(r.streak) || 0}</b></div>` +
-    `<div><span>⬆️ Nivel máximo</span><b>Nv. ${Number(r.level) || 1}</b></div>` +
-    (r.games != null ? `<div><span>🎮 Partidas</span><b>${Number(r.games) || 0}</b></div>` : "") +
+    `<div><span>🏆 Récord</span><b>${Number(data.best) || 0} pts</b></div>` +
+    `<div><span>🔥 Mejor racha</span><b>${Number(data.streak) || 0}</b></div>` +
+    `<div><span>⬆️ Nivel máximo</span><b>Nv. ${Number(data.level) || 1}</b></div>` +
+    (data.games != null ? `<div><span>🎮 Partidas</span><b>${Number(data.games) || 0}</b></div>` : "") +
+    (data.coins != null ? `<div><span>🪙 Monedas</span><b>${Number(data.coins) || 0}</b></div>` : "") +
     `<div><span>🕐 Última vez que jugó</span><b>${last}</b></div></div>`;
   card.classList.remove("hidden");
+  card.querySelector(".player-close").addEventListener("click", () => closePlayerCard());
+  document.querySelectorAll(".top-row").forEach(row => {
+    const active = row.dataset.key === key;
+    row.classList.toggle("selected", active);
+    row.setAttribute("aria-expanded", String(active));
+  });
+  if (keepScroll && sheet) sheet.scrollTop = scrollTop;
+  if (own) saveProgress(false); // tus estadísticas quedan guardadas al abrirlas
 }
-async function loadCloudProgress() {
-  // Con Google, el progreso vive en la nube: se descarga y se fusiona con el local.
-  if (!window.RACHA_FIREBASE_CONFIG || access !== "google") return;
+let loadCloudPromise = null, loadCloudKey = "";
+function loadCloudProgress(options = {}) {
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
+  const key = accountEpoch + ":" + accountId();
+  if (loadCloudPromise && loadCloudKey === key) return loadCloudPromise;
+  loadCloudKey = key;
+  loadCloudPromise = loadCloudProgressNow(options).finally(() => {
+    if (loadCloudKey === key) { loadCloudPromise = null; loadCloudKey = ""; }
+  });
+  return loadCloudPromise;
+}
+async function loadCloudProgressNow({ notify = false } = {}) {
+  const epoch = accountEpoch;
   try {
     const session = await firebaseUser();
-    if (!session?.user) return;
+    if (!session?.user || epoch !== accountEpoch) return false;
     const { fb, user } = session;
     const snap = await fb.fsMod.getDoc(fb.fsMod.doc(fb.db, "users", user.uid));
-    const cloud = snap.exists() ? snap.data().progress : null;
-    if (cloud) {
-      S.coins = Math.max(S.coins, cloud.coins || 0);
-      S.best = Math.max(S.best, cloud.best || 0);
-      S.bestStreak = Math.max(S.bestStreak, cloud.bestStreak || 0);
-      S.bestLevel = Math.max(S.bestLevel, cloud.bestLevel || 1);
-      S.games = Math.max(S.games, cloud.games || 0);
-      if (cloud.lastPlayed) progressSet("lastPlayed", Math.max(store.get(pkey("lastPlayed"), 0) || 0, cloud.lastPlayed));
-      saveProgress(); renderStart(); hud();
-      toast("☁️ Progreso de tu cuenta cargado");
-    }
-  } catch { /* sin red: sigue el progreso local */ }
+    if (epoch !== accountEpoch || !snap.exists()) return false;
+    const data = snap.data();
+    // Nunca fusionar el documento de otra identidad.
+    if (access === "google" && data.email &&
+        String(data.email).toLowerCase() !== String(profile.email).toLowerCase()) return false;
+    if (access === "guest" && data.guestName != null &&
+        String(data.guestName).toLowerCase() !== guestName.toLowerCase()) return false;
+    if (!data.progress) return false;
+    mergeCloudProgress(data.progress);
+    renderStart(); hud();
+    if (notify) toast("☁️ Progreso de tu cuenta cargado");
+    return true;
+  } catch { return false; /* sin red: sigue el progreso local de esta cuenta */ }
 }
-async function syncLeaderboard() {
-  if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return;
+let syncChain = Promise.resolve(), syncPromise = null, syncKey = "", syncPending = null;
+function syncLeaderboard(options = {}) {
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
+  const key = accountEpoch + ":" + accountId();
+  if (syncPromise && syncKey === key) { syncPending = options; return syncPromise; }
+  const run = () => syncLeaderboardNow(options);
+  syncKey = key;
+  syncPromise = syncChain.then(run, run).finally(() => {
+    if (syncKey === key) { syncPromise = null; syncKey = ""; }
+    if (syncPending) { const next = syncPending; syncPending = null; syncLeaderboard(next); }
+  });
+  syncChain = syncPromise.catch(() => {});
+  return syncPromise;
+}
+async function syncLeaderboardNow(options = {}) {
+  const epoch = accountEpoch;
   try {
     const session = await firebaseUser();
-    if (!session?.user) return; // sin credencial fresca no se sube nada
+    if (!session?.user || epoch !== accountEpoch) return false;
     const { fb, user } = session;
-    const ref = fb.fsMod.doc(fb.db, "leaderboard", user.uid);
-    const prev = await fb.fsMod.getDoc(ref);
-    const prevBest = prev.exists() ? (prev.data().best || 0) : 0;
+    const lbRef = fb.fsMod.doc(fb.db, "leaderboard", user.uid);
+    const userRef = fb.fsMod.doc(fb.db, "users", user.uid);
+    const [prevLb, prevUser] = await Promise.all([
+      fb.fsMod.getDoc(lbRef), fb.fsMod.getDoc(userRef)]);
+    if (epoch !== accountEpoch) return false; // cambió la cuenta: no escribir con datos ajenos
+    const lbData = prevLb.exists() ? prevLb.data() : null;
+    const userData = prevUser.exists() ? prevUser.data() : null;
+    const sameLb = !lbData || access === "google" ||
+      String(lbData.guestName ?? "").toLowerCase() === guestName.toLowerCase();
+    const sameUser = !userData ||
+      (access === "google"
+        ? !userData.email || String(userData.email).toLowerCase() === String(profile.email).toLowerCase()
+        : String(userData.guestName ?? "").toLowerCase() === guestName.toLowerCase());
+    // Si la nube trae algo más reciente de ESTA cuenta, se fusiona antes de subir.
+    if (sameUser && userData?.progress &&
+        (Number(userData.progress.updatedAt) || 0) > (store.get(pkey("updatedAt"), 0) || 0)) {
+      mergeCloudProgress(userData.progress);
+    }
+    if (epoch !== accountEpoch) return false;
+    const best = Math.max(S.best,
+      sameLb ? Number(lbData?.best) || 0 : 0,
+      sameUser ? Number(userData?.progress?.best) || 0 : 0);
+    const streak = Math.max(S.bestStreak, sameLb ? Number(lbData?.streak) || 0 : 0);
+    const level = Math.max(S.bestLevel, sameLb ? Number(lbData?.level) || 1 : 1);
+    const games = Math.max(S.games, sameLb ? Number(lbData?.games) || 0 : 0);
+    S.best = best; S.bestStreak = streak; S.bestLevel = level; S.games = games;
+    progressSet("updatedAt", Date.now());
+    saveProgress(false);
+    const snapshot = progressSnapshot();
     const accountType = access === "google" ? "google" : "guest";
-    const displayName = (access === "google" && profile?.name) || guestName || user.displayName || "Invitado";
-    if (Math.max(prevBest, S.best) > 0) {
-      await fb.fsMod.setDoc(ref, {
-        name: displayName, accountType,
-        photo: (access === "google" && profile?.picture) || user.photoURL || "",
-        best: Math.max(prevBest, S.best), streak: S.bestStreak, level: S.bestLevel, games: S.games, lastPlayed: store.get(pkey("lastPlayed"), null),
+    const name = displayName();
+    const photo = (access === "google" && profile?.picture) || user.photoURL || "";
+    if (best > 0) {
+      await fb.fsMod.setDoc(lbRef, {
+        name, accountType, guestName: access === "guest" ? guestName : "", photo,
+        best, streak, level, games, lastPlayed: snapshot.lastPlayed,
         updatedAt: fb.fsMod.serverTimestamp()
       }, { merge: true });
     }
+    if (epoch !== accountEpoch) return false;
     // Progreso completo en la nube por usuario (Google o invitado), aunque
     // aún no tenga récord: así el admin ve a todos los que ya jugaron.
-    await fb.fsMod.setDoc(fb.fsMod.doc(fb.db, "users", user.uid), {
-      name: displayName, accountType,
+    await fb.fsMod.setDoc(userRef, {
+      name, accountType,
       email: access === "google" ? (profile?.email || user.email || "") : "",
       guestName: access === "guest" ? guestName : "",
-      photo: (access === "google" && profile?.picture) || "",
-      progress: { coins:S.coins, best:Math.max(prevBest,S.best), bestStreak:S.bestStreak,
-        bestLevel:S.bestLevel, games:S.games, lastPlayed:store.get(pkey("lastPlayed"), null) },
+      photo: access === "google" ? (profile?.picture || "") : "",
+      progress: snapshot,
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
-    renderLeaderboard();
-  } catch { /* sin red o sin permisos: el juego sigue igual */ }
+    rememberCloudUid(user.uid);
+    if (options.render !== false && epoch === accountEpoch) renderLeaderboard();
+    return true;
+  } catch { return false; /* sin red o sin permisos: el juego sigue igual */ }
 }
 
 
 /* ---------- Panel Admin (solo la cuenta de Jaret) ----------
    Lee leaderboard (pública) y users (progreso completo). Si las reglas de
    Firestore aún no dejan al admin leer users, degrada a leaderboard con aviso. */
-let adminPlayers = [], adminLoaded = false, adminNote = "";
+let adminPlayers = [], adminLoaded = false, adminNote = "", selectedAdminUid = null;
+function clearAdminData() {
+  adminPlayers = []; adminLoaded = false; adminNote = ""; selectedAdminUid = null;
+  const list = $("adminList"), detail = $("adminDetail"), note = $("adminNote");
+  if (list) list.innerHTML = "";
+  if (detail) { detail.classList.add("hidden"); detail.innerHTML = ""; }
+  if (note) note.textContent = "";
+  const summary = $("adminSummary");
+  if (summary) summary.textContent = "Jugadores que ya jugaron";
+}
+function closeAdminDetail() {
+  const card = $("adminDetail");
+  if (!card) return;
+  const sheet = document.querySelector(".sheet");
+  const scrollTop = sheet ? sheet.scrollTop : 0;
+  card.classList.add("hidden"); card.innerHTML = "";
+  selectedAdminUid = null;
+  document.querySelectorAll(".admin-row").forEach(row => {
+    row.classList.remove("selected"); row.setAttribute("aria-expanded", "false");
+  });
+  if (sheet) sheet.scrollTop = scrollTop;
+}
 const tsOf = (v) => !v ? 0 : (typeof v === "number" ? v :
   (v.toDate ? v.toDate().getTime() : (v.seconds ? v.seconds * 1000 : 0)));
 const fmtDate = (ts) => ts ? new Date(ts).toLocaleString("es-MX",
@@ -1440,7 +1757,7 @@ function drawAdminList() {
     `${adminPlayers.length} jugadores · ${google} con Google · ${adminPlayers.length - google} invitados`;
   $("adminNote").textContent = adminNote;
   $("adminList").innerHTML = rows.length ? rows.map(p =>
-    `<button type="button" class="admin-row" data-uid="${esc(p.uid)}">` +
+    `<button type="button" class="admin-row${p.uid === selectedAdminUid ? " selected" : ""}" data-uid="${esc(p.uid)}" aria-expanded="${p.uid === selectedAdminUid}">` +
     (p.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`) +
     `<span class="admin-meta"><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️" : ""}</strong>` +
     `<small>${p.accountType === "google" ? "🔵 Google" : "👤 Invitado"} · 🎮 ${p.games} · Nv. máx. ${p.level}` +
@@ -1453,8 +1770,14 @@ function drawAdminList() {
 }
 function showAdminDetail(p) {
   if (!p) return;
+  if (selectedAdminUid === p.uid && !$("adminDetail").classList.contains("hidden")) {
+    closeAdminDetail(); // volver a tocar al mismo jugador cierra el detalle
+    return;
+  }
+  selectedAdminUid = p.uid;
   const card = $("adminDetail");
   card.innerHTML =
+    `<button type="button" class="player-close" aria-label="Cerrar detalle">✕</button>` +
     `<div class="player-head">${p.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
     `<div><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️ Admin" : ""}</strong>` +
     `<div class="admin-sub">${p.accountType === "google" ? "🔵 Cuenta Google" : "👤 Invitado"}` +
@@ -1470,20 +1793,104 @@ function showAdminDetail(p) {
     `<div><span>🔄 Última sincronización</span><b>${fmtDate(p.updatedAt)}</b></div>` +
     `</div><div class="admin-uid">ID: ${esc(p.uid)}</div>`;
   card.classList.remove("hidden");
-  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  card.querySelector(".player-close").addEventListener("click", closeAdminDetail);
+  document.querySelectorAll(".admin-row").forEach(row => {
+    const active = row.dataset.uid === p.uid;
+    row.classList.toggle("selected", active);
+    row.setAttribute("aria-expanded", String(active));
+  });
 }
 $("adminSearch").addEventListener("input", drawAdminList);
 $("adminSort").addEventListener("change", drawAdminList);
 $("adminRefresh").addEventListener("click", () => renderAdmin(true));
 
+/* ---------- Manual de juegos ---------- */
+const MANUAL_GENERAL = [
+  { icon:"🎯", name:"Objetivo y vidas", how:"Sobrevive al feed infinito de retos cortos. Empiezas con 3 vidas: cada error o tiempo agotado te quita una (salvo que tengas escudo). Cada 3 niveles recuperas una vida si te falta.",
+    win:"Ganas puntos por reto + bonus por rapidez, multiplicados por tu combo. Al perder las 3 vidas termina la partida y tu récord queda guardado en tu cuenta.",
+    controls:"Móvil: toca y desliza. PC: ratón, Espacio/Enter para empezar, P para pausa, 1–4 para opciones, WASD y flechas." },
+  { icon:"🔥", name:"Racha, combo y niveles", how:"Cada acierto suma racha. El combo sube cada 5 aciertos seguidos (x1 hasta x5) y multiplica los puntos. Cada 5 aciertos subes de nivel.",
+    win:"Al subir de nivel el tiempo base baja (de 7.2s hasta 2.8s), los retos se hacen más difíciles y se desbloquean retos cerebrales en los niveles 2, 3 y 4.",
+    controls:"La barra superior muestra nivel, XP, racha, récord y el tiempo base ⚡ de cada reto." },
+  { icon:"🪙", name:"Monedas y botones laterales", how:"Ganas monedas al acertar (más cada 5 de racha). Los botones de la derecha te ayudan durante el reto.",
+    win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. 💡 Pista 10🪙: elimina una opción incorrecta. 🛡️ Escudo 30🪙: te salva de un error. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
+    controls:"Se tocan con el dedo o clic. Solo funcionan durante un reto activo y si tienes monedas suficientes." },
+  { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
+    win:"En 🌎 Top global manda quien tenga más puntos. Toca a un jugador para ver sus estadísticas y vuelve a tocarlo (o la ✕) para cerrar.",
+    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso." }
+];
+const MANUAL_GAMES = [
+  { id:"tap", icon:"👆", name:"Toca el orbe", how:"Toca el orbe de fuego las veces que indica el contador. Cada toque lo mueve a otro lugar.", win:"Ganas al completar los toques. Pierdes si se acaba el tiempo.", controls:"Dedo o clic sobre el orbe." },
+  { id:"swipe", icon:"↔️", name:"Desliza", how:"Desliza en la dirección que pide la flecha: arriba, abajo, izquierda o derecha.", win:"Ganas con la dirección correcta. Pierdes si deslizas hacia otro lado o se acaba el tiempo.", controls:"Móvil: desliza sobre la tarjeta. PC: flechas o WASD." },
+  { id:"color", icon:"🎨", name:"Color (Stroop)", how:"La palabra dice un color pero está escrita con otra tinta. Elige el COLOR de la tinta, no lo que dice la palabra.", win:"Ganas si eliges el color de la tinta. Pierdes si eliges el texto.", controls:"Toca la opción o pulsa 1–4." },
+  { id:"math", icon:"🧮", name:"Cálculo", how:"Resuelve la operación (suma, resta o multiplicación) y elige el resultado correcto.", win:"Ganas con el resultado exacto. Pierdes con otro número o sin tiempo.", controls:"Toca la opción o pulsa 1–4." },
+  { id:"odd", icon:"🔍", name:"Encuentra el diferente", how:"Entre muchos emojis iguales hay uno distinto. Encuéntralo y tócalo.", win:"Ganas al tocar el diferente. Pierdes si tocas uno de los iguales.", controls:"Dedo o clic." },
+  { id:"timing", icon:"🎯", name:"Precisión", how:"Un marcador se mueve de un lado a otro. Detenlo justo dentro de la zona verde.", win:"Ganas si queda en la zona verde. Pierdes si queda fuera.", controls:"Botón ¡AHORA! o Espacio. A más nivel, zona más chica y marcador más rápido." },
+  { id:"memory", icon:"🧠", name:"Memoria", how:"Mira la secuencia de emojis que se ilumina y luego repítela en el mismo orden tocando los botones.", win:"Ganas al repetirla completa. Pierdes si tocas uno fuera de orden.", controls:"Dedo o clic en los 4 botones." },
+  { id:"hold", icon:"✊", name:"Aguanta", how:"Mantén presionado para cargar la barra y suelta justo cuando la carga esté en la zona verde.", win:"Ganas si sueltas dentro de la zona. Pierdes si sueltas antes, te pasas o llega al 100%.", controls:"Mantén dedo/clic o Espacio, y suelta a tiempo." },
+  { id:"reaction", icon:"⚡", name:"Reacción", how:"Espera sin tocar. Cuando la señal se ponga verde y diga ¡TOCA!, toca lo más rápido que puedas.", win:"Ganas al tocar tras la señal (más puntos si reaccionas en menos de 350 ms). Pierdes si te adelantas.", controls:"Dedo, clic o Espacio." },
+  { id:"order", icon:"🔢", name:"Ordena", how:"Toca los números de menor a mayor, en orden. Ojo: en niveles altos hay números negativos.", win:"Ganas al tocarlos todos en orden. Pierdes si tocas uno que no sigue.", controls:"Dedo o clic." },
+  { id:"truefalse", icon:"✅", name:"Verdad o mentira", how:"Lee la afirmación (una cuenta, una comparación o un dato) y decide si es verdadera o falsa.", win:"Ganas si aciertas. Pierdes si eliges lo contrario.", controls:"Toca Verdadero/Falso o pulsa 1–2." },
+  { id:"pair", icon:"🃏", name:"Pareja", how:"Entre las cartas hay exactamente dos iguales. Encuentra la pareja y toca ambas.", win:"Ganas al tocar las dos idénticas. Pierdes si tocas una sin pareja.", controls:"Dedo o clic." },
+  { id:"rhythm", icon:"🥁", name:"Ritmo", how:"Escucha y cuenta los golpes del tambor. Después repite el mismo número de golpes tocando el botón.", win:"Ganas al completar los golpes. Pierdes si se acaba el tiempo (no puedes pasarte: al llegar al número, ganas).", controls:"Botón TOCA EL RITMO o Espacio. Sube el volumen 🔊." },
+  { id:"safe", icon:"💣", name:"Esquiva", how:"La cuadrícula está llena de bombas y solo hay una zona segura verde. Tócala.", win:"Ganas al tocar la zona segura. Pierdes si tocas una bomba.", controls:"Dedo o clic. Es rápido: busca el verde." },
+  { id:"word", icon:"🔤", name:"Palabra", how:"A la palabra le falta una letra (el emoji es la pista). Elige la letra que la completa.", win:"Ganas con la letra correcta. Pierdes con otra.", controls:"Toca la opción o pulsa 1–3." },
+  { id:"cards", icon:"🂡", name:"Cartas", how:"Ves una carta y debes adivinar si la siguiente será mayor o menor. El As vale 1 y la K vale 13.", win:"Ganas si aciertas mayor/menor. Pierdes si sale lo contrario.", controls:"Toca Mayor/Menor o pulsa 1–2." },
+  { id:"osu", icon:"🎵", name:"Osu!", how:"Haz clic en los círculos numerados en orden: 1, 2, 3… El círculo que sigue está marcado en dorado.", win:"Ganas al completar la secuencia. Pierdes si tocas un círculo fuera de orden.", controls:"Ratón o dedo. Ideal en modo PC 🖥️." },
+  { id:"aim", icon:"🎯", name:"Puntería", how:"Aparece un objetivo cada vez: acierta la cantidad que pide el contador. Cada clic fuera del objetivo cuenta como fallo.", win:"Ganas al llegar a los aciertos. Pierdes con 3 fallos o sin tiempo.", controls:"Ratón o dedo, rápido y preciso." },
+  { id:"keys", icon:"⌨️", name:"Teclas", how:"Pulsa la secuencia de teclas en orden: WASD, flechas y letras Q, E, R, F. La tecla actual está marcada en dorado.", win:"Ganas al completar la secuencia. Pierdes si pulsas otra tecla.", controls:"PC: teclado. Móvil: toca la tecla marcada." },
+  { id:"sequence", icon:"🔢", name:"Patrón", how:"Descubre la regla de la secuencia (suma fija, multiplicación, alterna, cuadrados…) y elige el número que sigue.", win:"Ganas con el número correcto. Pierdes con otro.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
+  { id:"chain", icon:"⛓️", name:"Cadena", how:"Resuelve la operación completa paso a paso, respetando paréntesis y multiplicaciones antes que sumas/restas.", win:"Ganas con el resultado exacto. Pierdes con otro.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
+  { id:"count", icon:"👀", name:"Cuenta", how:"Cuenta cuántos emojis del tipo pedido hay entre distractores muy parecidos. No cuentes los otros.", win:"Ganas con la cantidad exacta. Pierdes si te equivocas por uno.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
+  { id:"gridmemory", icon:"🗺️", name:"Posiciones", how:"Memoriza qué casillas se iluminan y en qué orden. Después tócalas en el mismo orden.", win:"Ganas al repetir todas las posiciones. Pierdes si tocas una que no sigue.", controls:"Dedo o clic en la cuadrícula.", level:"Nivel 3+" },
+  { id:"anagram", icon:"🔀", name:"Anagrama", how:"Ordena las letras revueltas para formar la palabra (el emoji es la pista), tocándolas en orden.", win:"Ganas al formar la palabra. Pierdes si tocas una letra que no sigue.", controls:"Dedo/clic en las letras, o teclea la letra en PC.", level:"Nivel 3+" },
+  { id:"compare", icon:"⚖️", name:"¿Cuál es mayor?", how:"Calcula las dos expresiones y elige la que dé el resultado mayor. No te fíes de la primera impresión.", win:"Ganas eligiendo la mayor. Pierdes con la menor.", controls:"Toca la opción o pulsa 1–2.", level:"Nivel 4+" },
+  { id:"logic", icon:"🧠", name:"Lógica", how:"Dos afirmaciones unidas por Y u O. Con Y ambas deben ser verdad; con O basta que una lo sea. Decide si el conjunto es verdadero o falso.", win:"Ganas si aciertas. Pierdes si eliges lo contrario.", controls:"Toca Verdadero/Falso o pulsa 1–2.", level:"Nivel 4+" }
+];
+const normalizeText = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function manualCard(item) {
+  return `<article class="manual-card">
+    <div class="manual-card-head"><span class="manual-icon">${item.icon}</span>
+      <strong>${esc(item.name)}</strong>${item.level ? `<span class="manual-level">${esc(item.level)}</span>` : ""}</div>
+    <p><b>Qué hacer:</b> ${esc(item.how)}</p>
+    <p><b>Ganar / perder:</b> ${esc(item.win)}</p>
+    <p class="manual-controls">🎮 ${esc(item.controls)}</p>
+  </article>`;
+}
+function renderManual() {
+  const q = normalizeText($("manualSearch").value || "").trim();
+  const match = (item) => !q || normalizeText(
+    item.name + " " + item.how + " " + item.win + " " + item.controls).includes(q);
+  const general = MANUAL_GENERAL.filter(match);
+  const games = MANUAL_GAMES.filter(match);
+  $("manualList").innerHTML =
+    (general.length ? `<h3 class="manual-group">Cómo se juega</h3>` + general.map(manualCard).join("") : "") +
+    (games.length ? `<h3 class="manual-group">Los ${MANUAL_GAMES.length} retos</h3>` + games.map(manualCard).join("") : "") +
+    (!general.length && !games.length
+      ? `<p class="empty">Ningún juego coincide con «${esc($("manualSearch").value)}».</p>` : "");
+}
+$("manualSearch").addEventListener("input", renderManual);
+
 document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("click", () => {
   if (btn.dataset.tab === "admin" && !isAdmin()) return;
-  document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b === btn));
-  ["home","profile","top","admin"].forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== btn.dataset.tab));
+  showPanel(btn.dataset.tab);
   if (btn.dataset.tab === "top") renderLeaderboard();
+  if (btn.dataset.tab === "manual") renderManual();
   if (btn.dataset.tab === "admin") renderAdmin();
 }));
+// Tocar fuera de la tarjeta de estadísticas la cierra (y guarda si es la tuya).
+$("panel-top").addEventListener("click", (e) => {
+  if (!e.target.closest(".top-row, .player-card")) closePlayerCard();
+});
+$("panel-admin").addEventListener("click", (e) => {
+  if (!e.target.closest(".admin-row, .player-card, .admin-tools")) closeAdminDetail();
+});
+window.addEventListener("pagehide", () => { if (access !== "choose") saveProgress(false); });
 applyMode();
+renderManual();
 renderStart();
-syncLeaderboard();
+if (access !== "choose") {
+  const epoch = accountEpoch;
+  loadCloudProgress().then(() => { if (epoch === accountEpoch) syncLeaderboard(); });
+}
 hud();
