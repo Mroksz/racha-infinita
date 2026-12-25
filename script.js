@@ -820,7 +820,7 @@ function setAccess(next, nextProfile = null) {
   loadProgress();
   renderStart(); hud();
 }
-$("guestBtn").addEventListener("click", () => { setAccess("guest"); toast("👤 Jugando como invitado"); });
+$("guestBtn").addEventListener("click", () => { setAccess("guest"); toast("👤 Jugando como invitado"); syncLeaderboard(); });
 $("guestLoginBtn").addEventListener("click", () => setAccess("choose"));
 $("signOutBtn").addEventListener("click", () => {
   googleCredential = null;
@@ -888,7 +888,13 @@ function firebaseReady() {
 async function firebaseUser() {
   const fb = await firebaseReady(); if (!fb) return null;
   if (fb.auth.currentUser) return { fb, user: fb.auth.currentUser };
-  if (!googleCredential) return { fb, user: null }; // sesión restaurada: falta entrar de nuevo
+  if (!googleCredential) {
+    if (access === "guest") {
+      const { user } = await fb.authMod.signInAnonymously(fb.auth);
+      return { fb, user };
+    }
+    return { fb, user: null }; // sesión restaurada: falta entrar de nuevo
+  }
   const cred = fb.authMod.GoogleAuthProvider.credential(googleCredential);
   const { user } = await fb.authMod.signInWithCredential(fb.auth, cred);
   return { fb, user };
@@ -911,6 +917,12 @@ async function renderLeaderboard() {
       fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(10));
     const snap = await fb.fsMod.getDocs(q);
     leaderboardCache = snap.docs.map((d) => d.data());
+    const myName = access === "google" && profile ? (profile.name || "Tú") : "Invitado";
+    if (S.best > 0 && !leaderboardCache.some((r) => r.name === myName && Number(r.best) >= S.best)) {
+      leaderboardCache.push({ name: myName + " (tú)", photo: access === "google" && profile ? profile.picture : "", best: S.best });
+      leaderboardCache.sort((a, b) => (Number(b.best) || 0) - (Number(a.best) || 0));
+      leaderboardCache = leaderboardCache.slice(0, 10);
+    }
     box.innerHTML = `<h3>🌎 Top global</h3>` + (leaderboardCache.length
       ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
           `<li><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
@@ -922,7 +934,7 @@ async function renderLeaderboard() {
   }
 }
 async function syncLeaderboard() {
-  if (!window.RACHA_FIREBASE_CONFIG || access !== "google" || !profile || S.best <= 0) return;
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose" || S.best <= 0) return;
   try {
     const session = await firebaseUser();
     if (!session?.user) return; // sin credencial fresca no se sube nada
@@ -931,8 +943,8 @@ async function syncLeaderboard() {
     const prev = await fb.fsMod.getDoc(ref);
     if (prev.exists() && (prev.data().best || 0) >= S.best) return;
     await fb.fsMod.setDoc(ref, {
-      name: profile.name || user.displayName || "Jugador",
-      photo: profile.picture || user.photoURL || "",
+      name: (access === "google" && profile?.name) || user.displayName || "Invitado",
+      photo: (access === "google" && profile?.picture) || user.photoURL || "",
       best: S.best, streak: S.bestStreak, level: S.bestLevel,
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
@@ -947,4 +959,5 @@ document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("cl
 }));
 applyMode();
 renderStart();
+syncLeaderboard();
 hud();
