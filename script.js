@@ -36,10 +36,10 @@ const isAdmin = () => access === "google" && !!profile &&
   String(profile.email || "").toLowerCase() === ADMIN_EMAIL;
 const isTyping = (e) => !!(e.target && e.target.closest &&
   e.target.closest("input, textarea, select, [contenteditable]"));
-/* El login con Google se hace con Firebase Auth del proyecto racha-infinita
-   (signInWithPopup / signInWithRedirect). Antes se usaba Google Identity
-   Services con un Client ID de OTRO proyecto: Firebase rechazaba ese
-   id_token por audiencia distinta y nunca había sesión para subir la marca. */
+/* El login con Google se hace con Google Identity Services usando el
+   Client ID web del proyecto racha-infinita: su id_token tiene la audiencia
+   correcta y Firebase Auth lo acepta con signInWithCredential. El popup/
+   redirect de Firebase daba auth/internal-error en este proyecto. */
 let profile = store.get("profile", null);           // {name,email,picture,sub} | null
 if (!profile || !profile.email) { profile = null; store.remove("profile"); }
 let access = profile ? "google" : (store.get("access", "choose") === "guest" ? "guest" : "choose");
@@ -1630,51 +1630,59 @@ $("cropSave").addEventListener("click", () => {
   saveCustomization(kind === "banner" ? "✅ Banner guardado" : "✅ Foto de perfil guardada");
 });
 
-/* ---------- Login con Google vía Firebase Auth (racha-infinita) ----------
-   Popup primero; si el navegador lo bloquea (típico en iOS Safari cuando el
-   gesto se pierde cargando módulos), se cae a redirect y al volver se recoge
-   el resultado con getRedirectResult. El dominio racha.soymr.fun ya está
-   autorizado en Firebase Authentication. */
+/* ---------- Login con Google vía Google Identity Services ----------
+   GIS (accounts.google.com/gsi/client) con el Client ID del proyecto
+   racha-infinita entrega un id_token; Firebase Auth lo canjea con
+   signInWithCredential(GoogleAuthProvider.credential(id_token)).
+   El botón propio dispara el prompt One Tap; si no se muestra (skipped /
+   dismissed / no mostrado), se renderiza el botón oficial de GIS como
+   respaldo visible. */
 let googleLoginBusy = false;
+let gisPromise = null;
+let gisInitialized = false;
+let gisFallbackShown = false;
 function profileFromFirebaseUser(user) {
   return { name: user.displayName || "", email: String(user.email || "").toLowerCase(),
     picture: user.photoURL || "", sub: user.uid || "" };
 }
 function googleAuthErrorMessage(err) {
   switch (err && err.code) {
-    case "auth/popup-closed-by-user":
-    case "auth/cancelled-popup-request":
-      return "⚠️ Cerraste la ventana de Google antes de terminar. Toca de nuevo «Iniciar sesión con Google» cuando quieras entrar.";
-    case "auth/popup-blocked":
-      return "⚠️ Tu navegador bloqueó la ventana de Google. Te redirigimos para iniciar sesión…";
     case "auth/unauthorized-domain":
-      return "⚠️ Este dominio no está autorizado para iniciar sesión con Google. Avísale a SoyMr; mientras puedes jugar como invitado.";
+      return "⚠️ Este dominio no está autorizado para iniciar sesión con Google (auth/unauthorized-domain). Avísale a SoyMr; mientras puedes jugar como invitado.";
     case "auth/network-request-failed":
-      return "⚠️ Sin conexión para iniciar sesión con Google. Revisa tu internet e inténtalo de nuevo.";
+      return "⚠️ Sin conexión para iniciar sesión con Google (auth/network-request-failed). Revisa tu internet e inténtalo de nuevo.";
     case "auth/account-exists-with-different-credential":
-      return "⚠️ Esa cuenta ya existe con otro método de acceso. Prueba con otra cuenta de Google o entra como invitado.";
+      return "⚠️ Esa cuenta ya existe con otro método de acceso (auth/account-exists-with-different-credential). Prueba con otra cuenta de Google o entra como invitado.";
     case "auth/user-disabled":
-      return "⚠️ Esa cuenta de Google está deshabilitada. Prueba con otra o entra como invitado.";
+      return "⚠️ Esa cuenta de Google está deshabilitada (auth/user-disabled). Prueba con otra o entra como invitado.";
     case "auth/too-many-requests":
-      return "⚠️ Demasiados intentos seguidos. Espera un momento y vuelve a intentarlo.";
+      return "⚠️ Demasiados intentos seguidos (auth/too-many-requests). Espera un momento y vuelve a intentarlo.";
+    case "auth/invalid-credential":
+    case "auth/invalid-id-token":
+      return `⚠️ Google no validó la credencial (${err.code}). Inténtalo de nuevo o entra como invitado.`;
     default: {
       const code = err && err.code ? String(err.code) : "sin-código";
       return `⚠️ No se pudo iniciar sesión con Google (${code}). Inténtalo de nuevo o entra como invitado.`;
     }
   }
 }
-// Si el popup falla por lo que sea (bloqueado, dominio/OAuth aún propagando,
-// entorno no soportado…) se cae a redirect automáticamente. Solo NO se
-// redirige si el propio usuario cerró/canceló la ventana de Google.
-const shouldRedirectAfterPopupError = (err) => !!err && ![
-  "auth/popup-closed-by-user",
-  "auth/cancelled-popup-request"
-].includes(err.code);
 function setGoogleLoginBusy(busy) {
   googleLoginBusy = busy;
   const btn = $("googleBtn");
-  btn.disabled = busy;
-  $("googleBtnLabel").textContent = busy ? "Abriendo Google…" : "Iniciar sesión con Google";
+  if (btn) btn.disabled = busy;
+  const label = $("googleBtnLabel");
+  if (label) label.textContent = busy ? "Abriendo Google…" : "Iniciar sesión con Google";
+  const rec = $("googleReconnectBtn");
+  if (rec) rec.disabled = busy;
+}
+function reportGoogleLoginError(err) {
+  console.warn("[Racha] login con Google (GIS)", err);
+  const text = googleAuthErrorMessage(err);
+  $("authMsg").textContent = text;
+  if (access === "google") { // era una reconexión: authMsg está oculto
+    googleNeedsReconnect = true; renderAuth();
+    toast(text);
+  }
 }
 // Adopta el usuario Firebase como cuenta activa: perfil local, progreso
 // separado por correo, carga de la nube y subida de la marca al top.
@@ -1685,9 +1693,10 @@ function adoptGoogleUser(user) {
   }
   const nextProfile = profileFromFirebaseUser(user);
   googleNeedsReconnect = false;
+  hideGisFallback();
   if (access === "google" && profile &&
       String(profile.email).toLowerCase() === nextProfile.email) {
-    profile = nextProfile; store.set("profile", profile); renderStart(); hud();
+    profile = nextProfile; store.set("profile", profile); renderStart(); hud(); renderAuth();
   } else {
     // Otra cuenta: se guarda la saliente y se carga SOLO la de esta.
     setAccess("google", nextProfile);
@@ -1703,73 +1712,148 @@ function adoptGoogleUser(user) {
   });
   return true;
 }
+async function handleGisCredential(response) {
+  const credential = response && response.credential;
+  if (!credential) {
+    setGoogleLoginBusy(false);
+    reportGoogleLoginError(Object.assign(new Error("GIS sin credencial"),
+      { code: "gis/sin-credencial" }));
+    showGisFallback();
+    return;
+  }
+  setGoogleLoginBusy(true);
+  try {
+    const fb = await firebaseReady();
+    if (!fb) throw Object.assign(new Error("sin Firebase"), { code: "auth/internal-error" });
+    const cred = fb.authMod.GoogleAuthProvider.credential(credential);
+    const { user } = await fb.authMod.signInWithCredential(fb.auth, cred);
+    adoptGoogleUser(user);
+  } catch (err) {
+    reportGoogleLoginError(err);
+    showGisFallback();
+  } finally {
+    setGoogleLoginBusy(false);
+  }
+}
+function loadGis() {
+  if (window.google?.accounts?.id) return Promise.resolve(window.google.accounts.id);
+  gisPromise = gisPromise || new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => window.google?.accounts?.id
+      ? resolve(window.google.accounts.id)
+      : reject(Object.assign(new Error("GIS no inicializó"), { code: "gis/no-cargo" }));
+    script.onerror = () => {
+      gisPromise = null; // permite reintentar
+      reject(Object.assign(new Error("GIS no cargó"), { code: "gis/no-cargo" }));
+    };
+    document.head.appendChild(script);
+  });
+  return gisPromise;
+}
+async function gisReady() {
+  const clientId = window.RACHA_GOOGLE_CLIENT_ID;
+  if (!clientId) throw Object.assign(new Error("sin Client ID"), { code: "gis/sin-client-id" });
+  const id = await loadGis();
+  if (!gisInitialized) {
+    id.initialize({
+      client_id: clientId,
+      callback: handleGisCredential,
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      context: "signin",
+      ux_mode: "popup",
+      itp_support: true
+    });
+    gisInitialized = true;
+  }
+  return id;
+}
+function hideGisFallback() {
+  gisFallbackShown = false;
+  for (const wrapId of ["gisBtnWrap", "gisReconnectWrap"]) {
+    const wrap = $(wrapId);
+    if (wrap) { wrap.classList.add("hidden"); wrap.innerHTML = ""; }
+  }
+}
+async function showGisFallback() {
+  // Botón oficial GIS en el contenedor visible según el estado de cuenta.
+  try {
+    const id = await gisReady();
+    const wrap = access === "google" ? $("gisReconnectWrap") : $("gisBtnWrap");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    wrap.classList.remove("hidden");
+    const width = Math.max(240, Math.min(360, wrap.clientWidth || 320));
+    id.renderButton(wrap, {
+      type: "standard", theme: "outline", size: "large",
+      text: access === "google" ? "continue_with" : "signin_with",
+      shape: "pill", logo_alignment: "left", width, locale: "es"
+    });
+    gisFallbackShown = true;
+    const hint = access === "google"
+      ? "Toca el botón oficial de Google para reconectar."
+      : "Toca el botón oficial de Google para entrar.";
+    $("authMsg").textContent = hint;
+    if (access === "google") toast(hint);
+  } catch (err) {
+    reportGoogleLoginError(err);
+  } finally {
+    setGoogleLoginBusy(false);
+  }
+}
 async function startGoogleLogin() {
   if (googleLoginBusy) return;
   const msg = $("authMsg");
-  if (!window.RACHA_FIREBASE_CONFIG) {
+  if (!window.RACHA_FIREBASE_CONFIG || !window.RACHA_GOOGLE_CLIENT_ID) {
     msg.textContent = "⚠️ El inicio con Google no está disponible aquí. Puedes jugar como invitado sin problema.";
     return;
   }
   setGoogleLoginBusy(true);
   msg.textContent = "";
   try {
-    // Si Firebase ya cargó (se precarga al abrir), el popup se pide sin
-    // awaits previos para no perder el gesto del toque en iOS Safari.
-    const fb = fbInstance || await firebaseReady();
-    if (!fb) throw Object.assign(new Error("sin Firebase"), { code: "auth/internal-error" });
-    const provider = new fb.authMod.GoogleAuthProvider();
-    provider.setCustomParameters(access === "google" && profile?.email
-      ? { prompt: "select_account", login_hint: profile.email }
-      : { prompt: "select_account" });
-    try {
-      const { user } = await fb.authMod.signInWithPopup(fb.auth, provider);
-      adoptGoogleUser(user);
-    } catch (err) {
-      if (shouldRedirectAfterPopupError(err)) {
-        console.warn("[Racha] popup de Google falló, usando redirect", err);
-        msg.textContent = "Te redirigimos a Google…";
-        if (access === "google") toast("Te redirigimos a Google…");
-        await fb.authMod.signInWithRedirect(fb.auth, provider);
-        return; // la página se va a Google; al volver lo recoge checkRedirectResult
+    // Precarga Firebase en paralelo para canjear la credencial sin espera.
+    firebaseReady();
+    const id = await gisReady();
+    let settled = false;
+    id.prompt((notification) => {
+      if (settled) return;
+      const notShown = notification.isNotDisplayed?.() ||
+        notification.isSkippedMoment?.();
+      const dismissed = notification.isDismissedMoment?.() &&
+        notification.getDismissedReason?.() !== "credential_returned";
+      if (notShown || dismissed) {
+        settled = true;
+        console.warn("[Racha] prompt GIS no mostrado",
+          notification.getNotDisplayedReason?.() ||
+          notification.getSkippedReason?.() ||
+          notification.getDismissedReason?.() || "");
+        showGisFallback();
       }
-      throw err;
-    }
+      // Si se mostró, el callback de credencial (o el dismissed) resuelve.
+    });
+    // Red de seguridad: si el prompt nunca avisa ni llega credencial,
+    // a los 12 s se ofrece el botón oficial sin dejar la UI bloqueada.
+    setTimeout(() => {
+      if (!settled && googleLoginBusy && access !== "google") showGisFallback();
+      else if (!settled && googleLoginBusy) setGoogleLoginBusy(false);
+    }, 12000);
   } catch (err) {
-    console.warn("[Racha] login con Google", err);
-    msg.textContent = googleAuthErrorMessage(err);
-    if (access === "google") { // era una reconexión: authMsg está oculto
-      googleNeedsReconnect = true; renderAuth();
-      toast(googleAuthErrorMessage(err));
-    }
-  } finally {
     setGoogleLoginBusy(false);
+    reportGoogleLoginError(err);
+    showGisFallback();
   }
 }
 $("googleBtn").addEventListener("click", startGoogleLogin);
 $("googleReconnectBtn").addEventListener("click", startGoogleLogin);
-// Al volver del redirect de Google, adopta la cuenta y sube su marca.
-async function checkRedirectResult() {
-  if (!window.RACHA_FIREBASE_CONFIG) return;
-  try {
-    const fb = await firebaseReady(); if (!fb) return;
-    const result = await fb.authMod.getRedirectResult(fb.auth);
-    if (result && result.user) adoptGoogleUser(result.user);
-  } catch (err) {
-    console.warn("[Racha] getRedirectResult", err);
-    $("authMsg").textContent = googleAuthErrorMessage(err);
-    if (access === "choose") showPanel("profile");
-    if (access === "google") {
-      googleNeedsReconnect = true; renderAuth();
-      toast(googleAuthErrorMessage(err));
-    }
-  }
-}
 
 /* ---------- Tabla global (Firebase Firestore, opcional) ----------
    Sin window.RACHA_FIREBASE_CONFIG en config.js no se inventa nada:
    se muestra tu marca local y el aviso de que falta conectar Firebase. */
 let fbPromise = null;
-let fbInstance = null; // ya cargado: el popup de Google no espera awaits
+let fbInstance = null; // ya cargado: el canje GIS no espera awaits
 function firebaseReady() {
   const cfg = window.RACHA_FIREBASE_CONFIG;
   if (!cfg || !cfg.apiKey || !cfg.projectId) return null;
@@ -1842,7 +1926,7 @@ async function resolveFirebaseUser() {
     }
     if (current) { try { await fb.authMod.signOut(fb.auth); } catch {} }
     // Sin sesión Firebase de esta cuenta no se puede escribir en la nube:
-    // hace falta (re)iniciar sesión con Google (popup/redirect de Firebase).
+    // hace falta (re)iniciar sesión con Google (GIS + signInWithCredential).
     return { fb, user: null };
   }
   // Invitado: cada nombre tiene su propio usuario anónimo en la nube.
@@ -1934,29 +2018,39 @@ async function renderLeaderboard() {
       // Solo se filtran filas sin nombre Y sin puntos; todos los que ya
       // jugaron aparecen en el top.
       .filter((r) => String(r.name || "").trim() || (Number(r.best) || 0) > 0);
-    // Colapsa uids anónimos viejos del mismo invitado en este navegador.
+    // Sin duplicados del mismo jugador: se colapsa por uid y también por
+    // nombre normalizado (uids anónimos viejos del mismo invitado, o tu
+    // fila local inyectada cuando la nube aún no trae tu uid). Gana la
+    // marca mayor y se conservan foto/banner de la fila más completa.
+    const normName = (r) => String(r.displayName || r.name || "")
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .trim().toLowerCase().replace(/\s+/g, " ");
     const known = new Set(knownGuestUids());
-    if (known.size > 1) {
-      const mine = rows.filter(r => known.has(r.uid));
-      if (mine.length > 1) {
-        const keep = mine.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0))[0];
-        rows = rows.filter(r => !known.has(r.uid) || r.uid === keep.uid);
-      }
+    const deduped = [];
+    for (const r of rows) {
+      r.best = Number(r.best) || 0;
+      const nn = normName(r);
+      const idx = deduped.findIndex(x =>
+        (r.uid && x.uid === r.uid) ||
+        (known.has(r.uid) && known.has(x.uid)) ||
+        (nn && normName(x) === nn));
+      if (idx >= 0) deduped[idx] = mergeRow(deduped[idx], r);
+      else deduped.push(r);
     }
-    const ownIdx = rows.findIndex(r => isOwnRow(r));
+    rows = deduped;
     if (localRow) {
+      // Tu fila: se fusiona con tu marca de la nube (la mayor manda) y
+      // entra en su posición real tras ordenar, nunca arriba por defecto.
+      const ownIdx = rows.findIndex(r => isOwnRow(r) ||
+        (normName(r) && normName(r) === normName(localRow)));
       if (ownIdx >= 0) {
         const cloud = rows[ownIdx];
-        rows[ownIdx] = { ...cloud, isMe:true, name: displayName(),
+        rows[ownIdx] = mergeRow(cloud, { ...localRow, uid: cloud.uid || localRow.uid,
+          name: displayName(),
           photo: localRow.photo || cloud.photo || "",
-          photoMeta: localRow.photo ? localRow.photoMeta : (cloud.photoMeta || null),
           banner: localRow.banner || cloud.banner || "",
-          bannerMeta: localRow.banner ? localRow.bannerMeta : (cloud.bannerMeta || null),
-          best: Math.max(Number(cloud.best) || 0, S.best),
-          streak: Math.max(Number(cloud.streak) || 0, S.bestStreak),
-          level: Math.max(Number(cloud.level) || 1, S.bestLevel),
-          games: Math.max(Number(cloud.games) || 0, S.games), coins:S.coins,
-          lastPlayed: Math.max(Number(cloud.lastPlayed) || 0, Number(localRow.lastPlayed) || 0) || null };
+          coins: S.coins });
+        rows[ownIdx].isMe = true;
         if (rows[ownIdx].best > S.best) { // la nube traía una marca mayor: se adopta
           S.best = rows[ownIdx].best; S.bestStreak = rows[ownIdx].streak;
           S.bestLevel = rows[ownIdx].level; S.games = rows[ownIdx].games; saveProgress(false);
@@ -1965,7 +2059,8 @@ async function renderLeaderboard() {
         rows.push(localRow);
       }
     }
-    // Siempre de mayor a menor puntos, también tras fusionar tu fila local.
+    // Orden estricto de mayor a menor puntos siempre; empates por última
+    // partida y nombre para que la tabla no baile entre cargas.
     rows.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0) ||
       (Number(b.lastPlayed)||0) - (Number(a.lastPlayed)||0) ||
       String(a.name||"").localeCompare(String(b.name||"")));
@@ -2825,17 +2920,16 @@ loadCustomization();
 renderManual();
 renderStart();
 hud();
-// Precarga Firebase (popup de Google sin perder el gesto en iOS), recoge el
-// resultado si volvemos del redirect de Google y, si ya había cuenta activa
-// con sesión restaurada, carga su progreso y sube su marca al top.
+// Precarga Firebase y GIS para que el prompt de Google salga al instante,
+// y si ya había cuenta activa con sesión restaurada, carga su progreso y
+// sube su marca al top.
 if (window.RACHA_FIREBASE_CONFIG) {
+  gisReady().catch((err) => console.warn("[Racha] precarga GIS", err));
   const epochAtBoot = accountEpoch;
-  checkRedirectResult().then(() => {
-    if (accountEpoch !== epochAtBoot) return; // adoptGoogleUser ya sincroniza
-    if (access !== "choose") {
-      loadCloudProgress().then(() => {
-        if (accountEpoch === epochAtBoot) syncLeaderboard();
-      });
-    }
-  });
+  firebaseReady();
+  if (access !== "choose") {
+    loadCloudProgress().then(() => {
+      if (accountEpoch === epochAtBoot) syncLeaderboard();
+    });
+  }
 }
