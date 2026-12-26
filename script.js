@@ -1308,7 +1308,7 @@ function renderAuth() {
   else { photoImg.removeAttribute("src"); photoImg.style.display = "none"; }
   photoImg.style.transform = customPhoto && customPhotoMeta
     ? `translate(${customPhotoMeta.tx * 100}%,${customPhotoMeta.ty * 100}%) scale(${customPhotoMeta.zoom})` : "";
-  $("profilePhotoFallback").style.display = photoUrl ? "none" : "";
+  $("profilePhotoFallback").classList.toggle("hidden", !!photoUrl);
   if (access === "google" && profile) {
     $("profileName").textContent = displayName();
     $("profileAdminBadge").classList.toggle("hidden", !isAdmin());
@@ -1410,7 +1410,7 @@ function renderCustomize() {
   }
   img.style.transform = customPhoto && customPhotoMeta
     ? `translate(${customPhotoMeta.tx * 100}%,${customPhotoMeta.ty * 100}%) scale(${customPhotoMeta.zoom})` : "";
-  $("customPhotoFallback").style.display = url ? "none" : "";
+  $("customPhotoFallback").classList.toggle("hidden", !!url);
   $("photoRemoveBtn").classList.toggle("hidden", !customPhoto);
   const bannerSrc = safeImgSrc(customBanner);
   const bannerImg = $("bannerPreviewImg");

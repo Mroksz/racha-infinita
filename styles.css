@@ -763,3 +763,9 @@ body.pc .top-row-main{padding:10px 14px}
   body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
     width:20px!important;height:20px!important;min-width:20px;max-width:20px;max-height:20px}
 }
+
+/* Foto completa: sin silueta cuando hay foto */
+.avatar-wrap{position:relative}
+.avatar-wrap>img{position:absolute;inset:0}
+.avatar-wrap>.avatar-fallback{position:absolute;inset:0;width:100%!important;height:100%!important}
+.avatar-fallback.hidden,.avatar-wrap>img[style*="display: none"]{display:none!important}
