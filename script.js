@@ -2136,31 +2136,61 @@ function mergeRow(a, b) {
    comentarios viven en la tarjeta de perfil. Reacciones en
    leaderboard/{uid}.reactions, mapa uid -> {emoji, name, photo},
    una por usuario. */
-function placedReactionsHtml(reactions, { compact = false } = {}) {
+const shortReactionName = (name) => {
+  const first = String(name || "Jugador").trim().split(/\s+/)[0] || "Jugador";
+  return first.length > 12 ? first.slice(0, 11) + "…" : first;
+};
+const reactionAvatarHtml = (person) => person.photo ? avatarHtml(person.photo)
+  : `<span class="avatar-fallback">${esc((person.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`;
+// Reacciones minimalistas en general: pocas (<=3) = chip emoji+foto+
+// nombre corto; muchas = agrupadas por emoji con fotos apiladas y
+// contador, y los nombres se ven al tocar el chip (se expande chico).
+// Así la fila/comentario no crece aunque haya muchas reacciones.
+function reactionGroupsHtml(reactions, allowed, comment = null) {
   const map = (reactions && typeof reactions === "object") ? reactions : {};
   const myUid = storedCloudUid();
   const groups = new Map();
   Object.entries(map).forEach(([uid, value]) => {
     const reaction = reactionOf(value);
-    if (!PLAYER_REACTIONS.includes(reaction.emoji)) return;
+    if (!allowed.includes(reaction.emoji)) return;
     if (!groups.has(reaction.emoji)) groups.set(reaction.emoji, []);
-    groups.get(reaction.emoji).push(reactionPerson(uid, reaction, null, myUid));
+    groups.get(reaction.emoji).push(reactionPerson(uid, reaction, comment, myUid));
   });
   if (!groups.size) return "";
+  const total = [...groups.values()].reduce((n, p) => n + p.length, 0);
   const mine = myUid ? reactionOf(map[myUid]).emoji : "";
-  return PLAYER_REACTIONS.filter((e) => groups.has(e)).map((e) => {
+  return allowed.filter((e) => groups.has(e)).map((e) => {
     const people = groups.get(e);
-    const shown = compact ? people.slice(0, 3) : people;
-    const who = shown.map((person) =>
-      `<span class="reaction-person" title="${esc(person.name)}">` +
-      (person.photo ? avatarHtml(person.photo)
-        : `<span class="avatar-fallback">${esc((person.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`) +
-      `<span class="reaction-person-name">${esc(person.name)}</span>` + `</span>`).join("");
-    const extra = compact && people.length > shown.length
-      ? `<span class="reaction-more">+${people.length - shown.length}</span>` : "";
-    return `<span class="reaction-placed${mine === e ? " mine" : ""}" title="${esc(people.map((x) => x.name).join(", "))}">${e}${who}${extra}</span>`;
+    const names = people.map((x) => x.name).join(", ");
+    if (total <= 3) {
+      const who = people.map((person) =>
+        `<span class="reaction-person" title="${esc(person.name)}">` +
+        reactionAvatarHtml(person) +
+        `<span class="reaction-person-name">${esc(shortReactionName(person.name))}</span></span>`).join("");
+      return `<span class="reaction-placed${mine === e ? " mine" : ""}" title="${esc(names)}"><span class="reaction-emoji">${e}</span>${who}</span>`;
+    }
+    const stack = people.slice(0, 3).map((person) =>
+      `<span class="reaction-person" title="${esc(person.name)}">${reactionAvatarHtml(person)}</span>`).join("");
+    const count = people.length > 1 ? `<span class="reaction-count">${people.length}</span>` : "";
+    return `<button type="button" class="reaction-placed reaction-grouped${mine === e ? " mine" : ""}" ` +
+      `data-reaction-expand aria-expanded="false" title="${esc(names)}" ` +
+      `aria-label="${e} de ${esc(names)}. Toca para ver quiénes">` +
+      `<span class="reaction-emoji">${e}</span><span class="reaction-stack">${stack}</span>${count}` +
+      `<span class="reaction-names">${esc(people.map((x) => shortReactionName(x.name)).join(", "))}</span></button>`;
   }).join("");
 }
+function placedReactionsHtml(reactions) {
+  return reactionGroupsHtml(reactions, PLAYER_REACTIONS);
+}
+// Tocar un grupo de reacciones muestra/oculta los nombres sin abrir
+// el perfil ni repintar (delegado global, sirve en top y comentarios).
+document.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-reaction-expand]");
+  if (!chip) return;
+  e.stopPropagation();
+  const open = chip.classList.toggle("expanded");
+  chip.setAttribute("aria-expanded", String(open));
+});
 function playerPaletteHtml(r) {
   const key = playerKeyOf(r);
   const myUid = storedCloudUid();
@@ -2174,7 +2204,7 @@ function topRowHtml(r, i, rankLabel = null) {
   const key = playerKeyOf(r);
   const banner = safeImgSrc(r.banner);
   const paletteOpen = openPlayerPaletteFor === key;
-  const placed = placedReactionsHtml(r.reactions, { compact: true });
+  const placed = placedReactionsHtml(r.reactions);
   const name = esc(r.name || "Jugador") + (isOwnRow(r) ? " (tú)" : "");
   return `<li class="top-row${isOwnRow(r) ? " me" : ""}${key === selectedPlayerKey ? " selected" : ""}${banner ? " has-banner" : ""}" data-i="${i}" data-key="${esc(key)}" role="button" tabindex="0" aria-expanded="${key === selectedPlayerKey}" title="Ver perfil de ${name}">` +
     (banner ? `<span class="top-banner-bg" aria-hidden="true"><img src="${esc(banner)}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(r.bannerMeta)}></span>` : "") +
@@ -2557,26 +2587,28 @@ async function renderLeaderboard({ forceFresh = false } = {}) {
     box.innerHTML = `${syncNoticeHtml()}${localHtml}
       <p class="empty">La tabla global se activa al conectar Firebase. Por ahora tu récord vive en este navegador.</p>`;
     bindTopRows(box);
-    return;
+    return true;
   }
   startLeaderboardLive();
   ensureTopFallback(); // respaldo cada 15 s si el snapshot falla
   if (!leaderboardCache) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
     const fetched = await fetchTopRows(forceFresh);
-    if (token !== leaderboardToken) return; // una carga más nueva ya ganó
+    if (token !== leaderboardToken) return true; // una carga más nueva ya ganó
     applyLeaderboardRows(fetched);
+    return true;
   } catch (err) {
     console.warn("[Racha] renderLeaderboard", err);
-    if (token !== leaderboardToken) return;
+    if (token !== leaderboardToken) return false;
     if (leaderboardCache && leaderboardCache.length) {
       paintLeaderboardRows(); // se conserva la última tabla buena
-      return;
+      return false;
     }
     leaderboardCache = localRow ? [localRow] : [];
     box.innerHTML = `${syncNoticeHtml()}${localHtml}
       <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
     bindTopRows(box);
+    return false;
   }
 }
 function bindTopRows(box) {
@@ -3180,25 +3212,8 @@ function renderComments() {
     : (!commentsLoaded ? `<p class="empty">Cargando comentarios…</p>` : "");
   // Cronológico: el más viejo arriba, el más nuevo abajo (como un chat).
   list.innerHTML = statusNote + [...combined].reverse().map((c) => {
-    const reactions = (c.reactions && typeof c.reactions === "object") ? c.reactions : {};
-    // Solo las reacciones ya puestas, agrupadas por emoji con quién las puso.
-    const groups = new Map();
-    Object.entries(reactions).forEach(([uid, value]) => {
-      const reaction = reactionOf(value);
-      if (!COMMENT_REACTIONS.includes(reaction.emoji)) return;
-      if (!groups.has(reaction.emoji)) groups.set(reaction.emoji, []);
-      groups.get(reaction.emoji).push(reactionPerson(uid, reaction, c, myUid));
-    });
-    const mine = myUid ? reactionOf(reactions[myUid]).emoji : "";
-    const isMine = !!myUid && c.uid === myUid;
-    const placedHtml = COMMENT_REACTIONS.filter((e) => groups.has(e)).map((e) => {
-      const people = groups.get(e);
-      const who = people.map((person) =>
-        `<span class="reaction-person" title="${esc(person.name)}">` +
-        (person.photo ? avatarHtml(person.photo) : `<span class="avatar-fallback">${esc((person.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`) +
-        `<span class="reaction-person-name">${esc(person.name)}</span></span>`).join("");
-      return `<span class="reaction-placed${mine === e ? " mine" : ""}" title="${esc(people.map((x) => x.name).join(", "))}">${e}${who}</span>`;
-    }).join("");
+    const placedHtml = reactionGroupsHtml(c.reactions, COMMENT_REACTIONS, c);
+    const mine = myUid ? reactionOf((c.reactions || {})[myUid]).emoji : "";
     const paletteOpen = openReactionPaletteFor === c.id;
     const paletteHtml = paletteOpen
       ? `<div class="reaction-palette" role="group" aria-label="Elige tu reacción">` +
@@ -3959,17 +3974,40 @@ document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("cl
 }));
 $("refreshTop").addEventListener("click", async () => {
   const btn = $("refreshTop");
-  if (btn.disabled) return;
-  btn.disabled = true; btn.classList.add("spinning"); btn.textContent = "↻ Actualizando…";
+  if (!btn || btn.disabled) return; // sin duplicar mientras carga
+  const label = btn.querySelector(".refresh-label");
+  btn.disabled = true;
+  btn.classList.remove("just-refreshed");
+  btn.classList.add("is-loading");
+  btn.setAttribute("aria-busy", "true");
+  if (label) label.textContent = "Actualizando…";
+  const started = Date.now();
+  let ok = false;
   try {
     if (access !== "choose") {
       flushPendingComments({ quiet: true });
-      await syncLeaderboard({ render:false, reason: "refresh-top" });
+      // Subir tu marca no debe bloquear la lectura fresca si falla.
+      try { await syncLeaderboard({ render:false, reason: "refresh-top" }); }
+      catch (err) { console.warn("[Racha] sync antes de actualizar", err); }
     }
-    await renderLeaderboard({ forceFresh: true }); // lectura fresca, sin caché
-    toast("🌎 Top actualizado");
+    ok = await renderLeaderboard({ forceFresh: true }); // servidor, sin caché
+  } catch (err) {
+    console.warn("[Racha] Actualizar top", err);
   } finally {
-    btn.disabled = false; btn.classList.remove("spinning"); btn.textContent = "↻ Actualizar";
+    // Giro visible mínimo para que se note la animación completa.
+    const wait = Math.max(0, 550 - (Date.now() - started));
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    btn.classList.remove("is-loading");
+    btn.removeAttribute("aria-busy");
+    if (label) label.textContent = "Actualizar";
+    btn.disabled = false;
+    if (ok) {
+      btn.classList.add("just-refreshed"); // pulso al terminar
+      setTimeout(() => btn.classList.remove("just-refreshed"), 700);
+      toast("🌎 Top actualizado");
+    } else {
+      toast("⚠️ No se pudo actualizar el top. Revisa tu conexión.");
+    }
   }
 });
 // Tocar fuera de la tarjeta de estadísticas la cierra (y guarda si es la tuya).
