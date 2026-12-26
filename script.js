@@ -68,6 +68,7 @@ function progressGet(k, d) {
    invitado sigue siendo su nombre de usuario original (guestName), así el
    progreso, el uid en la nube y el historial quedan intactos. */
 let customName = "", customPhoto = "", customPhotoMeta = null, customUpdatedAt = 0;
+let customBanner = "", customBannerMeta = null;
 const cleanDisplayName = (raw) => String(raw || "").replace(/[<>]/g, "")
   .replace(/\s+/g, " ").trim().slice(0, 24);
 const validDisplayName = (name) => name === "" || (name.length >= 2 && name.length <= 24);
@@ -80,11 +81,14 @@ const cleanPhotoMeta = (meta) => {
 function loadCustomization() {
   if (access === "choose") {
     customName = ""; customPhoto = ""; customPhotoMeta = null; customUpdatedAt = 0;
+    customBanner = ""; customBannerMeta = null;
     return;
   }
   customName = cleanDisplayName(store.get(pkey("displayName"), ""));
   customPhoto = store.get(pkey("customPhoto"), "") || "";
   customPhotoMeta = cleanPhotoMeta(store.get(pkey("photoMeta"), null));
+  customBanner = store.get(pkey("banner"), "") || "";
+  customBannerMeta = cleanPhotoMeta(store.get(pkey("bannerMeta"), null));
   customUpdatedAt = Number(store.get(pkey("customUpdatedAt"), 0)) || 0;
 }
 function persistCustomization() {
@@ -92,6 +96,8 @@ function persistCustomization() {
   progressSet("displayName", customName);
   progressSet("customPhoto", customPhoto);
   progressSet("photoMeta", customPhotoMeta);
+  progressSet("banner", customBanner);
+  progressSet("bannerMeta", customBannerMeta);
   progressSet("customUpdatedAt", customUpdatedAt);
 }
 // Adopta nombre/foto de la nube solo si son más recientes que los locales
@@ -103,6 +109,8 @@ function adoptCloudCustomization(data) {
   customName = cleanDisplayName(data.displayName || "");
   customPhoto = typeof data.customPhoto === "string" ? data.customPhoto : "";
   customPhotoMeta = cleanPhotoMeta(data.photoMeta);
+  customBanner = typeof data.banner === "string" ? data.banner : "";
+  customBannerMeta = cleanPhotoMeta(data.bannerMeta);
   customUpdatedAt = cloudAt;
   persistCustomization();
   return true;
@@ -118,6 +126,10 @@ const photoMetaStyle = (meta) => {
 const avatarHtml = (photo, meta) => photo
   ? `<span class="avatar-wrap"><img src="${esc(photo)}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(meta)}></span>`
   : `<span class="avatar-fallback">👤</span>`;
+const safeImgSrc = (src) => /^(https:\/\/|data:image\/(png|jpe?g|webp|gif);)/i.test(String(src || ""))
+  ? String(src) : "";
+const bannerHtml = (banner, meta, cls = "player-banner") => safeImgSrc(banner)
+  ? `<div class="${cls}"><img src="${esc(safeImgSrc(banner))}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(meta)}></div>` : "";
 const storedCloudUid = () => access === "choose" ? null : store.get("cloudUid-" + accountId(), null);
 function knownGuestUids() {
   if (access !== "guest") return [];
@@ -1224,6 +1236,18 @@ function showPanel(tab) {
   document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   MENU_PANELS.forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== tab));
 }
+function renderProfileBanner() {
+  const wrap = $("profileBanner"), img = $("profileBannerImg");
+  if (!wrap || !img) return;
+  const src = access === "choose" ? "" : safeImgSrc(customBanner);
+  wrap.classList.toggle("hidden", !src);
+  $("authBox").classList.toggle("has-banner", !!src);
+  if (src) {
+    img.src = src;
+    img.style.transform = customBannerMeta
+      ? `translate(${customBannerMeta.tx * 100}%,${customBannerMeta.ty * 100}%) scale(${customBannerMeta.zoom})` : "";
+  } else img.removeAttribute("src");
+}
 function renderAuth() {
   $("authChoose").classList.toggle("hidden", access !== "choose");
   $("authProfile").classList.toggle("hidden", access !== "google");
@@ -1244,7 +1268,10 @@ function renderAuth() {
     // Nada del usuario anterior queda visible al cerrar sesión / cambiar de cuenta.
     $("profileName").textContent = "";
   }
+  renderProfileBanner();
   renderCustomize();
+  renderCommentComposer();
+  if (commentsLoaded) renderComments();
   $("adminTab").classList.toggle("hidden", !isAdmin());
   if (!isAdmin()) {
     clearAdminData();
@@ -1280,7 +1307,7 @@ function enterGuest(name) {
   if (outgoingAccess !== "choose") saveProgress(false);
   const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
   const prevLast = outgoingAccess === "guest" ? store.get(pkey("lastPlayed"), null) : null;
-  const prevCustom = { customName, customPhoto, customPhotoMeta, customUpdatedAt };
+  const prevCustom = { customName, customPhoto, customPhotoMeta, customBanner, customBannerMeta, customUpdatedAt };
   // Solo hereda quien jugaba como invitado SIN nombre y ahora se pone uno.
   // Cambiar de un nombre a otro, o venir de Google, jamás copia progreso ajeno.
   const mayInherit = outgoingAccess === "guest" && !outgoingGuestName && !!clean;
@@ -1297,9 +1324,9 @@ function enterGuest(name) {
     saveProgress(true);
   }
   // Nombre/foto de invitado SIN nombre también se heredan al ponerse nombre.
-  if (mayInherit && !customName && !customPhoto &&
-      (prevCustom.customName || prevCustom.customPhoto)) {
-    ({ customName, customPhoto, customPhotoMeta, customUpdatedAt } = prevCustom);
+  if (mayInherit && !customName && !customPhoto && !customBanner &&
+      (prevCustom.customName || prevCustom.customPhoto || prevCustom.customBanner)) {
+    ({ customName, customPhoto, customPhotoMeta, customBanner, customBannerMeta, customUpdatedAt } = prevCustom);
     persistCustomization();
   }
   closePlayerCard({ save:false }); closeAdminDetail(); clearAdminData();
@@ -1336,6 +1363,14 @@ function renderCustomize() {
     ? `translate(${customPhotoMeta.tx * 100}%,${customPhotoMeta.ty * 100}%) scale(${customPhotoMeta.zoom})` : "";
   $("customPhotoFallback").style.display = url ? "none" : "";
   $("photoRemoveBtn").classList.toggle("hidden", !customPhoto);
+  const bannerSrc = safeImgSrc(customBanner);
+  const bannerImg = $("bannerPreviewImg");
+  if (bannerSrc) { bannerImg.src = bannerSrc; bannerImg.style.display = ""; }
+  else { bannerImg.removeAttribute("src"); bannerImg.style.display = "none"; }
+  bannerImg.style.transform = customBanner && customBannerMeta
+    ? `translate(${customBannerMeta.tx * 100}%,${customBannerMeta.ty * 100}%) scale(${customBannerMeta.zoom})` : "";
+  $("bannerPreviewFallback").style.display = bannerSrc ? "none" : "";
+  $("bannerRemoveBtn").classList.toggle("hidden", !customBanner);
   const input = $("displayNameInput");
   if (document.activeElement !== input) input.value = customName;
 }
@@ -1366,17 +1401,29 @@ $("photoRemoveBtn").addEventListener("click", () => {
     ? "✅ Foto quitada: vuelves a tu foto de Google" : "✅ Foto quitada");
 });
 
-/* Editor de ajuste: arrastra para mover, zoom con slider o pinza.
-   Foto fija -> canvas 256x256 comprimido. GIF chico -> se conserva
-   animado y el encuadre viaja como photoMeta {tx, ty, zoom}. */
-let crop = null; // {src, natW, natH, zoom, ox, oy, isGif, keepAnimated}
-const CROP_STAGE = 220;
+$("bannerRemoveBtn").addEventListener("click", () => {
+  if (access === "choose" || !customBanner) return;
+  customBanner = ""; customBannerMeta = null;
+  saveCustomization("✅ Banner quitado");
+});
+
+/* Editor de ajuste (foto circular y banner rectangular 3:1): arrastra
+   para mover, zoom con slider o pinza. Imagen fija -> canvas comprimido
+   (foto 256x256 ~60 KB; banner 900x300 ~120 KB). GIF chico -> se conserva
+   animado y el encuadre viaja como meta {tx, ty, zoom}. */
+let crop = null; // {kind, src, natW, natH, zoom, ox, oy, isGif, keepAnimated}
+const CROP_STAGE = 220;                 // foto: 220x220
+const BANNER_STAGE_W = 330, BANNER_STAGE_H = 110; // banner: marco 3:1
+const BANNER_GIF_MAX = 300 * 1024;      // GIF de banner animado conservado
+const cropStageSize = () => crop && crop.kind === "banner"
+  ? { w: BANNER_STAGE_W, h: BANNER_STAGE_H } : { w: CROP_STAGE, h: CROP_STAGE };
 function cropOverflow() {
   if (!crop) return { x: 0, y: 0 };
-  const scale0 = CROP_STAGE / Math.min(crop.natW, crop.natH);
+  const { w, h } = cropStageSize();
+  const scale0 = Math.max(w / crop.natW, h / crop.natH); // object-fit: cover
   return {
-    x: Math.max(0, (crop.natW * scale0 * crop.zoom - CROP_STAGE) / 2),
-    y: Math.max(0, (crop.natH * scale0 * crop.zoom - CROP_STAGE) / 2)
+    x: Math.max(0, (crop.natW * scale0 * crop.zoom - w) / 2),
+    y: Math.max(0, (crop.natH * scale0 * crop.zoom - h) / 2)
   };
 }
 function drawCrop() {
@@ -1384,7 +1431,8 @@ function drawCrop() {
   const max = cropOverflow();
   crop.ox = clamp(crop.ox, -max.x, max.x);
   crop.oy = clamp(crop.oy, -max.y, max.y);
-  const k = ($("cropStage").clientWidth || CROP_STAGE) / CROP_STAGE;
+  const { w } = cropStageSize();
+  const k = ($("cropStage").clientWidth || w) / w;
   $("cropImg").style.transform =
     `translate(${crop.ox * k}px,${crop.oy * k}px) scale(${crop.zoom})`;
   $("cropZoom").value = crop.zoom;
@@ -1393,14 +1441,11 @@ function closePhotoEditor() {
   crop = null;
   const editor = $("photoEditor");
   if (editor) editor.classList.add("hidden");
-  const file = $("photoFile");
-  if (file) file.value = "";
+  const stage = $("cropStage");
+  if (stage) stage.classList.remove("banner-mode");
+  ["photoFile", "bannerFile"].forEach((id) => { const f = $(id); if (f) f.value = ""; });
 }
-$("photoUploadBtn").addEventListener("click", () => {
-  if (access !== "choose") $("photoFile").click();
-});
-$("photoFile").addEventListener("change", () => {
-  const file = $("photoFile").files && $("photoFile").files[0];
+function openCropEditor(file, kind) {
   if (!file) return;
   if (!/^image\//.test(file.type)) {
     $("customMsg").textContent = "⚠️ Elige una imagen o un GIF.";
@@ -1418,16 +1463,23 @@ $("photoFile").addEventListener("change", () => {
     img.onerror = () => { $("customMsg").textContent = "⚠️ Esa imagen no se pudo abrir."; };
     img.onload = () => {
       const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
-      crop = { src, natW: img.naturalWidth || 1, natH: img.naturalHeight || 1,
+      const gifMax = kind === "banner" ? BANNER_GIF_MAX : GIF_ANIMATED_MAX;
+      crop = { kind, src, natW: img.naturalWidth || 1, natH: img.naturalHeight || 1,
         zoom: 1, ox: 0, oy: 0, isGif,
-        keepAnimated: isGif && file.size <= GIF_ANIMATED_MAX };
+        keepAnimated: isGif && file.size <= gifMax };
       $("cropImg").src = src;
+      $("cropStage").classList.toggle("banner-mode", kind === "banner");
+      $("cropStage").setAttribute("aria-label", kind === "banner"
+        ? "Ajusta tu banner: arrastra para mover" : "Ajusta tu foto: arrastra para mover");
+      $("cropSave").textContent = kind === "banner" ? "Guardar banner" : "Guardar foto";
       $("photoEditor").classList.remove("hidden");
       $("cropNote").textContent = crop.keepAnimated
         ? "🎞️ GIF animado: se conserva el movimiento y tu encuadre. Arrastra y usa el zoom o pinza."
         : isGif
-          ? "⚠️ Ese GIF pesa más de 250 KB: al recortarlo quedará como foto fija. Arrastra y usa el zoom o pinza."
-          : "Arrastra la foto para encuadrarla y usa el zoom (o pinza con dos dedos).";
+          ? `⚠️ Ese GIF pesa más de ${Math.round(gifMax / 1024)} KB: al recortarlo quedará como imagen fija. Arrastra y usa el zoom o pinza.`
+          : kind === "banner"
+            ? "Arrastra el banner para encuadrarlo en el marco 3:1 y usa el zoom (o pinza con dos dedos)."
+            : "Arrastra la foto para encuadrarla y usa el zoom (o pinza con dos dedos).";
       $("customMsg").textContent = "";
       drawCrop();
       $("photoEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -1435,7 +1487,17 @@ $("photoFile").addEventListener("change", () => {
     img.src = src;
   };
   reader.readAsDataURL(file);
+}
+$("photoUploadBtn").addEventListener("click", () => {
+  if (access !== "choose") $("photoFile").click();
 });
+$("bannerUploadBtn").addEventListener("click", () => {
+  if (access !== "choose") $("bannerFile").click();
+});
+$("photoFile").addEventListener("change", () =>
+  openCropEditor($("photoFile").files && $("photoFile").files[0], "photo"));
+$("bannerFile").addEventListener("change", () =>
+  openCropEditor($("bannerFile").files && $("bannerFile").files[0], "banner"));
 $("cropZoom").addEventListener("input", () => {
   if (!crop) return;
   crop.zoom = clamp(Number($("cropZoom").value) || 1, 1, 3);
@@ -1463,7 +1525,8 @@ $("cropCancel").addEventListener("click", closePhotoEditor);
         crop.zoom = clamp(crop.zoom * (dist / lastPinch), 1, 3);
       lastPinch = dist;
     } else if (pointers.size === 1) {
-      const k = CROP_STAGE / ($("cropStage").clientWidth || CROP_STAGE);
+      const { w } = cropStageSize();
+      const k = w / ($("cropStage").clientWidth || w);
       crop.ox += (e.clientX - prev.x) * k;
       crop.oy += (e.clientY - prev.y) * k;
     }
@@ -1473,43 +1536,51 @@ $("cropCancel").addEventListener("click", closePhotoEditor);
   stage.addEventListener("pointerup", end);
   stage.addEventListener("pointercancel", end);
 })();
-function croppedPhotoDataUrl() {
-  // Recorta el cuadrado visible a 256x256 y comprime hasta ~60 KB.
-  const scale0 = CROP_STAGE / Math.min(crop.natW, crop.natH);
+function croppedDataUrl() {
+  // Recorta lo visible en el marco y comprime (foto ~60 KB, banner ~120 KB).
+  const { w, h } = cropStageSize();
+  const scale0 = Math.max(w / crop.natW, h / crop.natH);
   const k = scale0 * crop.zoom;
-  const size = CROP_STAGE / k;
-  const sx = (crop.natW - size) / 2 - crop.ox / k;
-  const sy = (crop.natH - size) / 2 - crop.oy / k;
+  const sw = w / k, sh = h / k;
+  const sx = (crop.natW - sw) / 2 - crop.ox / k;
+  const sy = (crop.natH - sh) / 2 - crop.oy / k;
   const img = $("cropImg");
-  for (const [dim, quality] of [[256, .82], [256, .65], [192, .7], [160, .6], [128, .55]]) {
+  const tries = crop.kind === "banner"
+    ? [[900, 300, .82], [900, 300, .65], [720, 240, .7], [600, 200, .6], [480, 160, .55]]
+    : [[256, 256, .82], [256, 256, .65], [192, 192, .7], [160, 160, .6], [128, 128, .55]];
+  const maxLen = crop.kind === "banner" ? 164000 : 82000; // ~120 KB / ~60 KB
+  for (const [dimW, dimH, quality] of tries) {
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = dim;
+    canvas.width = dimW; canvas.height = dimH;
     const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#191927"; ctx.fillRect(0, 0, dim, dim);
-    ctx.drawImage(img, sx, sy, size, size, 0, 0, dim, dim);
+    ctx.fillStyle = "#191927"; ctx.fillRect(0, 0, dimW, dimH);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dimW, dimH);
     let url = canvas.toDataURL("image/webp", quality);
     if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", quality);
-    if (url.length <= 82000) return url; // ~60 KB de imagen
-    if (dim === 128) return url;
+    if (url.length <= maxLen || dimW === tries[tries.length - 1][0]) return url;
   }
 }
 $("cropSave").addEventListener("click", () => {
   if (!crop || access === "choose") return;
+  const kind = crop.kind;
+  const { w, h } = cropStageSize();
   try {
     if (crop.keepAnimated) {
-      customPhoto = crop.src;
-      customPhotoMeta = { tx: crop.ox / CROP_STAGE, ty: crop.oy / CROP_STAGE, zoom: crop.zoom };
+      const meta = { tx: crop.ox / w, ty: crop.oy / h, zoom: crop.zoom };
+      if (kind === "banner") { customBanner = crop.src; customBannerMeta = meta; }
+      else { customPhoto = crop.src; customPhotoMeta = meta; }
+    } else if (kind === "banner") {
+      customBanner = croppedDataUrl(); customBannerMeta = null;
     } else {
-      customPhoto = croppedPhotoDataUrl();
-      customPhotoMeta = null;
+      customPhoto = croppedDataUrl(); customPhotoMeta = null;
     }
   } catch (err) {
-    console.warn("[Racha] guardar foto", err);
-    $("customMsg").textContent = "⚠️ No se pudo procesar la foto. Prueba con otra imagen.";
+    console.warn("[Racha] guardar " + kind, err);
+    $("customMsg").textContent = "⚠️ No se pudo procesar la imagen. Prueba con otra.";
     return;
   }
   closePhotoEditor();
-  saveCustomization("✅ Foto de perfil guardada");
+  saveCustomization(kind === "banner" ? "✅ Banner guardado" : "✅ Foto de perfil guardada");
 });
 
 /* ---------- Login con Google vía Firebase Auth (racha-infinita) ----------
@@ -1779,10 +1850,11 @@ async function renderLeaderboard() {
   const box = $("leaderboard");
   const localRow = access !== "choose" && S.best > 0
     ? { uid: storedCloudUid(), isMe:true, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
+        banner: customBanner, bannerMeta: customBannerMeta,
         best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
         lastPlayed:store.get(pkey("lastPlayed"), null) } : null;
   const localHtml = localRow
-    ? `<ol class="top-list"><li class="top-row me" data-key="${esc(playerKeyOf(localRow))}"><em>🏆</em>` +
+    ? `<ol class="top-list"><li class="top-row me${safeImgSrc(localRow.banner) ? " has-banner" : ""}" data-key="${esc(playerKeyOf(localRow))}">${bannerHtml(localRow.banner, localRow.bannerMeta, "top-banner")}<em>🏆</em>` +
       `${avatarHtml(localRow.photo, localRow.photoMeta)}` +
       `<span class="top-name">${esc(localRow.name)} (tú)</span><b>${localRow.best} pts</b></li></ol>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
@@ -1821,6 +1893,8 @@ async function renderLeaderboard() {
         rows[ownIdx] = { ...cloud, isMe:true, name: displayName(),
           photo: localRow.photo || cloud.photo || "",
           photoMeta: localRow.photo ? localRow.photoMeta : (cloud.photoMeta || null),
+          banner: localRow.banner || cloud.banner || "",
+          bannerMeta: localRow.banner ? localRow.bannerMeta : (cloud.bannerMeta || null),
           best: Math.max(Number(cloud.best) || 0, S.best),
           streak: Math.max(Number(cloud.streak) || 0, S.bestStreak),
           level: Math.max(Number(cloud.level) || 1, S.bestLevel),
@@ -1841,7 +1915,7 @@ async function renderLeaderboard() {
     leaderboardCache = rows.slice(0, 100);
     box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}` + (leaderboardCache.length
       ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
-          `<li class="top-row${isOwnRow(r) ? " me" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${avatarHtml(r.photo, r.photoMeta)}` +
+          `<li class="top-row${isOwnRow(r) ? " me" : ""}${safeImgSrc(r.banner) ? " has-banner" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas">${bannerHtml(r.banner, r.bannerMeta, "top-banner")}<em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${avatarHtml(r.photo, r.photoMeta)}` +
           `<span class="top-name">${esc(r.name || "Jugador")}${isOwnRow(r) ? " (tú)" : ""}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
     bindTopRows(box);
@@ -1884,7 +1958,8 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   }
   selectedPlayerKey = key;
   const own = isOwnRow(r);
-  const data = own ? { ...r, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta, best:S.best, streak:S.bestStreak,
+  const data = own ? { ...r, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
+    banner: customBanner, bannerMeta: customBannerMeta, best:S.best, streak:S.bestStreak,
     level:S.bestLevel, games:S.games, coins:S.coins,
     lastPlayed:store.get(pkey("lastPlayed"), null) } : r;
   const card = $("playerCard");
@@ -1896,6 +1971,7 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   card.dataset.own = own ? "1" : "0";
   card.innerHTML =
     `<button type="button" class="player-close" aria-label="Cerrar estadísticas">✕</button>` +
+    bannerHtml(data.banner, data.bannerMeta) +
     `<div class="player-head">${avatarHtml(data.photo, data.photoMeta)}<strong>${esc(data.name || "Jugador")}${own ? " (tú)" : ""}</strong></div>` +
     `<div class="profile-stats">` +
     `<div><span>🏆 Récord</span><b>${Number(data.best) || 0} pts</b></div>` +
@@ -2036,6 +2112,7 @@ async function syncLeaderboardNow(options = {}) {
     if (best > 0) {
       await fb.fsMod.setDoc(lbRef, {
         name, displayName: customName, photoMeta: customPhotoMeta,
+        banner: customBanner, bannerMeta: customBannerMeta,
         accountType, guestName: access === "guest" ? guestName : "", photo,
         best, streak, level, games, lastPlayed: snapshot.lastPlayed,
         updatedAt: fb.fsMod.serverTimestamp()
@@ -2046,6 +2123,7 @@ async function syncLeaderboardNow(options = {}) {
     // aún no tenga récord: así el admin ve a todos los que ya jugaron.
     await fb.fsMod.setDoc(userRef, {
       name, displayName: customName, customPhoto, photoMeta: customPhotoMeta,
+      banner: customBanner, bannerMeta: customBannerMeta,
       customUpdatedAt, accountType,
       email: fb.fsMod.deleteField(), // borra correo en claro de datos viejos
       emailEnc: fb.fsMod.deleteField(), // y cualquier cifrado anterior
@@ -2070,6 +2148,214 @@ async function syncLeaderboardNow(options = {}) {
   }
 }
 
+
+/* ---------- Comentarios del Top global (Firestore, en vivo) ----------
+   Colección comments: {uid, name, photo, photoMeta, text, createdAt,
+   reactions: {uid: emoji}} — una reacción por usuario por comentario.
+   Se escuchan los últimos 50 (createdAt desc) y se muestran en orden
+   cronológico. Todo texto/nombre se escapa antes de pintarse. */
+const COMMENT_REACTIONS = ["❤️","🔥","👏","😂","😮","😢","😡","👍","👎","🎉","💯","🤯","🫡","👀"];
+const COMMENT_MAX = 280;
+let commentsCache = [], commentsLoaded = false, commentsUnsub = null;
+let commentsError = "", commentSending = false;
+const canComment = () => access === "google" || (access === "guest" && !!guestName.trim());
+function relativeTime(ts) {
+  if (!ts) return "ahora";
+  const diff = Date.now() - ts;
+  if (diff < 45000) return "ahora";
+  const min = Math.floor(diff / 60000);
+  if (min < 60) return `hace ${min} min`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `hace ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `hace ${days} d`;
+  return new Date(ts).toLocaleDateString("es-MX", { day:"numeric", month:"short" });
+}
+function renderCommentComposer() {
+  const composer = $("commentComposer"), invite = $("commentInvite");
+  if (!composer || !invite) return;
+  const ok = canComment();
+  composer.classList.toggle("hidden", !ok);
+  invite.classList.toggle("hidden", ok);
+  if (ok) $("commentAvatar").innerHTML = avatarHtml(profilePhotoUrl(), customPhotoMeta);
+}
+function renderComments() {
+  const list = $("commentsList");
+  if (!list) return;
+  if (commentsError && !commentsCache.length) {
+    list.innerHTML = `<p class="empty">⚠️ ${esc(commentsError)}</p>`;
+    return;
+  }
+  if (!commentsLoaded) {
+    list.innerHTML = `<p class="empty">Cargando comentarios…</p>`;
+    return;
+  }
+  if (!commentsCache.length) {
+    list.innerHTML = `<p class="empty">Aún no hay comentarios. ¡Sé el primero en comentar! 💬</p>`;
+    return;
+  }
+  const myUid = storedCloudUid();
+  // Cronológico: el más viejo arriba, el más nuevo abajo (como un chat).
+  list.innerHTML = [...commentsCache].reverse().map((c) => {
+    const reactions = (c.reactions && typeof c.reactions === "object") ? c.reactions : {};
+    const counts = {};
+    Object.values(reactions).forEach((e) => { if (COMMENT_REACTIONS.includes(e)) counts[e] = (counts[e] || 0) + 1; });
+    const mine = myUid ? reactions[myUid] : null;
+    const isMine = !!myUid && c.uid === myUid;
+    return `<article class="comment" data-id="${esc(c.id)}">` +
+      avatarHtml(safeImgSrc(c.photo), c.photoMeta) +
+      `<div class="comment-main">` +
+        `<div class="comment-head"><strong>${esc(c.name || "Jugador")}</strong>` +
+        `<span class="comment-time">${esc(relativeTime(c.createdAtMs))}</span>` +
+        (isMine ? `<button type="button" class="comment-delete" data-delete="${esc(c.id)}" aria-label="Borrar mi comentario" title="Borrar mi comentario">🗑️</button>` : "") +
+        `</div>` +
+        `<p class="comment-text">${esc(c.text || "")}</p>` +
+        `<div class="reaction-row" role="group" aria-label="Reaccionar">` +
+          COMMENT_REACTIONS.map((e) =>
+            `<button type="button" class="reaction-btn${mine === e ? " mine" : ""}" data-react="${esc(c.id)}" data-emoji="${e}" aria-pressed="${mine === e}" title="Reaccionar con ${e}">${e}${counts[e] ? `<b>${counts[e]}</b>` : ""}</button>`).join("") +
+        `</div>` +
+      `</div></article>`;
+  }).join("");
+  list.querySelectorAll("[data-react]").forEach((btn) =>
+    btn.addEventListener("click", () => toggleReaction(btn.dataset.react, btn.dataset.emoji)));
+  list.querySelectorAll("[data-delete]").forEach((btn) =>
+    btn.addEventListener("click", () => deleteComment(btn.dataset.delete)));
+}
+async function startComments() {
+  renderCommentComposer();
+  if (commentsUnsub || !window.RACHA_FIREBASE_CONFIG) {
+    if (!window.RACHA_FIREBASE_CONFIG) {
+      commentsError = "Los comentarios se activan al conectar Firebase.";
+      renderComments();
+    }
+    return;
+  }
+  try {
+    const fb = await firebaseReady();
+    if (!fb || commentsUnsub) return;
+    if (typeof fb.fsMod.onSnapshot !== "function" || typeof fb.fsMod.orderBy !== "function") {
+      commentsError = "No se pudieron cargar los comentarios.";
+      renderComments();
+      return;
+    }
+    const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "comments"),
+      fb.fsMod.orderBy("createdAt", "desc"), fb.fsMod.limit(50));
+    commentsUnsub = fb.fsMod.onSnapshot(q, (snap) => {
+      commentsCache = snap.docs.map((d) => {
+        let data;
+        try { data = d.data({ serverTimestamps: "estimate" }); }
+        catch { data = d.data(); }
+        return { ...data, id: d.id,
+          createdAtMs: data.createdAt?.toDate ? data.createdAt.toDate().getTime()
+            : (Number(data.createdAt) || 0) };
+      });
+      commentsLoaded = true; commentsError = "";
+      renderComments();
+    }, (err) => {
+      console.warn("[Racha] comments onSnapshot", err);
+      commentsUnsub = null; // se reintenta al volver a abrir el Top
+      commentsError = "No se pudieron cargar los comentarios. Revisa tu conexión.";
+      renderComments();
+    });
+  } catch (err) {
+    console.warn("[Racha] startComments", err);
+    commentsError = "No se pudieron cargar los comentarios.";
+    renderComments();
+  }
+}
+async function commentSession() {
+  if (!canComment()) {
+    $("commentMsg").textContent = "⚠️ Entra con Google o como invitado con nombre para participar.";
+    showPanel("profile");
+    return null;
+  }
+  const session = await firebaseUser();
+  if (!session?.user) {
+    $("commentMsg").textContent = access === "google"
+      ? "⚠️ En Perfil toca «Reconectar Google» para comentar."
+      : "⚠️ No se pudo conectar. Revisa tu internet e inténtalo de nuevo.";
+    return null;
+  }
+  return session;
+}
+async function sendComment() {
+  if (commentSending) return;
+  const input = $("commentInput");
+  const text = input.value.trim().slice(0, COMMENT_MAX);
+  if (!text) { $("commentMsg").textContent = "⚠️ Escribe algo primero."; return; }
+  commentSending = true;
+  $("commentSend").disabled = true;
+  try {
+    const session = await commentSession();
+    if (!session) return;
+    const { fb, user } = session;
+    await fb.fsMod.addDoc(fb.fsMod.collection(fb.db, "comments"), {
+      uid: user.uid, name: displayName(), photo: profilePhotoUrl() || user.photoURL || "",
+      text,
+      createdAt: fb.fsMod.serverTimestamp(), reactions: {}
+    });
+    input.value = "";
+    $("commentCount").textContent = `0/${COMMENT_MAX}`;
+    $("commentMsg").textContent = "";
+    startComments();
+  } catch (err) {
+    console.warn("[Racha] sendComment", err);
+    $("commentMsg").textContent = "⚠️ No se pudo publicar tu comentario. Inténtalo de nuevo.";
+  } finally {
+    commentSending = false;
+    $("commentSend").disabled = false;
+  }
+}
+async function toggleReaction(commentId, emoji) {
+  if (!COMMENT_REACTIONS.includes(emoji)) return;
+  let target = null, prevReactions = null;
+  try {
+    const session = await commentSession();
+    if (!session) return;
+    const { fb, user } = session;
+    const comment = target = commentsCache.find((c) => c.id === commentId);
+    const current = comment?.reactions?.[user.uid];
+    prevReactions = comment ? { ...(comment.reactions || {}) } : null;
+    // Optimista: se marca al instante; onSnapshot confirma el conteo real.
+    if (comment) {
+      comment.reactions = { ...(comment.reactions || {}) };
+      if (current === emoji) delete comment.reactions[user.uid];
+      else comment.reactions[user.uid] = emoji;
+      renderComments();
+    }
+    await fb.fsMod.updateDoc(fb.fsMod.doc(fb.db, "comments", commentId), {
+      ["reactions." + user.uid]: current === emoji ? fb.fsMod.deleteField() : emoji
+    });
+    $("commentMsg").textContent = "";
+  } catch (err) {
+    console.warn("[Racha] toggleReaction", err);
+    if (target && prevReactions) target.reactions = prevReactions;
+    $("commentMsg").textContent = "⚠️ No se pudo guardar tu reacción.";
+    renderComments();
+  }
+}
+async function deleteComment(commentId) {
+  try {
+    const session = await commentSession();
+    if (!session) return;
+    const { fb, user } = session;
+    const comment = commentsCache.find((c) => c.id === commentId);
+    if (!comment || comment.uid !== user.uid) return; // solo el tuyo
+    await fb.fsMod.deleteDoc(fb.fsMod.doc(fb.db, "comments", commentId));
+    toast("🗑️ Comentario borrado");
+  } catch (err) {
+    console.warn("[Racha] deleteComment", err);
+    $("commentMsg").textContent = "⚠️ No se pudo borrar tu comentario.";
+  }
+}
+$("commentSend").addEventListener("click", sendComment);
+$("commentInput").addEventListener("input", () => {
+  $("commentCount").textContent = `${$("commentInput").value.length}/${COMMENT_MAX}`;
+});
+$("commentInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendComment(); }
+});
+$("commentGoProfile").addEventListener("click", () => showPanel("profile"));
 
 /* ---------- Panel Admin (solo la cuenta de Jaret) ----------
    Lee leaderboard (pública) y users (progreso completo). Si las reglas de
@@ -2108,6 +2394,8 @@ function normalizePlayer(uid, lb, us) {
     name: (us && (us.displayName || us.name)) || (lb && (lb.displayName || lb.name)) || "Jugador",
     photo: (us && (us.customPhoto || us.photo)) || (lb && lb.photo) || "",
     photoMeta: (us && us.photoMeta) || (lb && lb.photoMeta) || null,
+    banner: (us && us.banner) || (lb && lb.banner) || "",
+    bannerMeta: (us && us.bannerMeta) || (lb && lb.bannerMeta) || null,
     emailHash: (us && us.emailHash) || "",
     guestName: (us && us.guestName) || "",
     accountType: (us && us.accountType) || (lb && lb.accountType) ||
@@ -2199,6 +2487,7 @@ function showAdminDetail(p) {
   const card = $("adminDetail");
   card.innerHTML =
     `<button type="button" class="player-close" aria-label="Cerrar detalle">✕</button>` +
+    bannerHtml(p.banner, p.bannerMeta) +
     `<div class="player-head">${avatarHtml(p.photo, p.photoMeta)}` +
     `<div><strong>${esc(p.name)}${p.emailHash === ADMIN_EMAIL_HASH ? " 🛡️ Admin" : ""}</strong>` +
     `<div class="admin-sub">${p.accountType === "google" ? "🔵 Cuenta Google" : "👤 Invitado"}` +
@@ -2238,7 +2527,10 @@ const MANUAL_GENERAL = [
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
     win:"En 🌎 Top global manda quien tenga más puntos. Toca a un jugador para ver sus estadísticas y vuelve a tocarlo (o la ✕) para cerrar.",
-    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible y subir foto o GIF (GIF animado hasta 250 KB); se ve en el top y no afecta tu progreso." }
+    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); se ven en tu perfil, en tu fila del top y en tus estadísticas, sin afectar tu progreso." },
+  { icon:"💬", name:"Comentarios y reacciones", how:"Debajo del 🌎 Top global está la sección 💬 Comentarios: se actualiza en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
+    win:"Comenta con Google o como invitado con nombre (máx. 280 caracteres) y borra tu propio comentario con 🗑️ cuando quieras.",
+    controls:"Reacciona a cada comentario con ❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀: desliza la fila de reacciones, toca una para ponerla y tócala otra vez para quitarla. Solo una reacción por usuario en cada comentario; la tuya queda marcada en dorado." }
 ];
 const MANUAL_GAMES = [
   { id:"tap", icon:"👆", name:"Toca el orbe", how:"Toca el orbe de fuego las veces que indica el contador. Cada toque lo mueve a otro lugar.", win:"Ganas al completar los toques. Pierdes si se acaba el tiempo.", controls:"Dedo o clic sobre el orbe." },
@@ -2296,6 +2588,7 @@ document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("cl
   if (btn.dataset.tab === "admin" && !isAdmin()) return;
   showPanel(btn.dataset.tab);
   if (btn.dataset.tab === "top") {
+    startComments();
     // Al abrir el Top se sube tu marca (Google o invitado) y luego se lee la
     // tabla completa con todos los que ya jugaron.
     if (access !== "choose") syncLeaderboard().then(() => renderLeaderboard());
@@ -2318,7 +2611,7 @@ $("refreshTop").addEventListener("click", async () => {
 });
 // Tocar fuera de la tarjeta de estadísticas la cierra (y guarda si es la tuya).
 $("panel-top").addEventListener("click", (e) => {
-  if (!e.target.closest(".top-row, .player-card")) closePlayerCard();
+  if (!e.target.closest(".top-row, .player-card, .comments-box")) closePlayerCard();
 });
 $("panel-admin").addEventListener("click", (e) => {
   if (!e.target.closest(".admin-row, .player-card, .admin-tools")) closeAdminDetail();

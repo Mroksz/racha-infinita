@@ -523,3 +523,69 @@ body.pc .seq{font-size:min(3.2rem,7vh)}
 .sheet *{touch-action:pan-y}
 .sheet .crop-stage,.sheet .crop-stage *{touch-action:none}
 .sheet input[type="range"]{touch-action:pan-x}
+
+/* ---------- Banner personalizable ---------- */
+.auth-box{overflow:hidden}
+.profile-banner{height:112px;margin:-16px -16px 12px;overflow:hidden;position:relative;background:linear-gradient(120deg,#3b0764,#500724)}
+.profile-banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.auth-box.has-banner #authProfile{align-items:flex-end}
+.auth-box.has-banner .profile-avatar{margin-top:-38px;border:3px solid #1d1d2e;box-shadow:0 8px 20px rgba(0,0,0,.45);z-index:1}
+.banner-preview{position:relative;height:88px;border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,.16);background:linear-gradient(120deg,rgba(124,58,237,.35),rgba(236,72,153,.25));display:grid;place-items:center;color:var(--muted);font-size:.9rem;font-weight:800}
+.banner-preview img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.banner-actions{margin-top:10px}
+.crop-stage.banner-mode{width:min(360px,92vw);height:auto;aspect-ratio:3/1;border-radius:18px}
+.sheet .crop-stage.banner-mode,.sheet .crop-stage.banner-mode *{touch-action:none}
+/* Banner como fondo sutil en tu fila del Top */
+.top-row{position:relative;overflow:hidden}
+.top-row.has-banner{border-color:rgba(255,255,255,.28)}
+.top-banner{position:absolute;inset:0;z-index:0;pointer-events:none}
+.top-banner img{width:100%!important;height:100%!important;min-width:0;object-fit:cover;border-radius:0;opacity:.38}
+.top-banner::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(10,10,18,.82),rgba(10,10,18,.45) 55%,rgba(10,10,18,.72))}
+.top-row>*:not(.top-banner){position:relative;z-index:1}
+.top-row.has-banner .top-name,.top-row.has-banner em{text-shadow:0 2px 8px #000}
+/* Banner en la tarjeta de estadísticas */
+.player-banner{height:96px;margin:-16px -16px 12px;border-radius:20px 20px 0 0;overflow:hidden;position:relative;background:linear-gradient(120deg,#3b0764,#500724)}
+.player-banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.player-card:has(.player-banner) .player-close{z-index:2;background:rgba(0,0,0,.55)}
+
+/* ---------- Comentarios y reacciones del Top global ---------- */
+.comments-box{margin-top:20px;text-align:left}
+.comments-box h3{margin:0 0 10px;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.6)}
+.comment-composer{display:flex;gap:10px;align-items:flex-start}
+.comment-composer .avatar-wrap,.comment-composer .avatar-fallback{width:38px;height:38px;min-width:38px}
+.comment-composer-main{flex:1;min-width:0}
+.comment-composer textarea{width:100%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;border-radius:14px;padding:11px 13px;font:inherit;font-size:.95rem;resize:vertical;min-height:48px;outline:none}
+.comment-composer textarea:focus{border-color:var(--cyan)}
+.comment-composer textarea::placeholder{color:var(--muted)}
+.comment-composer-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px}
+#commentCount{color:var(--muted);font-size:.78rem;font-weight:800}
+.comment-send{background:linear-gradient(90deg,var(--accent),var(--pink));border-color:transparent}
+.comment-send:disabled{opacity:.55;cursor:wait}
+.comment-invite{color:var(--muted);font-size:.9rem;line-height:1.5;margin:0}
+.comment-msg{color:#fca5a5;font-size:.85rem;min-height:1.2em;margin:6px 0 0}
+.comment-msg:empty{min-height:0;margin:0}
+.comments-list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.comments-list .empty{color:rgba(255,255,255,.55);font-size:.9rem;margin:4px 0}
+.comment{display:flex;gap:10px;padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:16px;background:rgba(255,255,255,.05)}
+.comment .avatar-wrap,.comment>.avatar-fallback{width:38px;height:38px;min-width:38px;flex:none}
+.comment-main{flex:1;min-width:0}
+.comment-head{display:flex;align-items:center;gap:8px}
+.comment-head strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.comment-time{color:var(--muted);font-size:.76rem;white-space:nowrap}
+.comment-delete{margin-left:auto;border:0;background:transparent;cursor:pointer;font-size:.95rem;padding:2px 4px;border-radius:8px}
+.comment-delete:active{transform:scale(.9)}
+.comment-text{margin:4px 0 8px;color:rgba(255,255,255,.92);font-size:.94rem;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+/* Fila amplia de reacciones: scroll horizontal discreto en móvil */
+.reaction-row{display:flex;gap:4px;overflow-x:auto;padding:2px 1px 4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.reaction-row::-webkit-scrollbar{display:none}
+.sheet .reaction-row,.sheet .reaction-row *{touch-action:pan-x pan-y}
+.reaction-btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#fff;border-radius:999px;padding:4px 8px;font-size:.95rem;line-height:1.2;cursor:pointer}
+.reaction-btn b{font-size:.74rem;color:var(--muted)}
+.reaction-btn:active{transform:scale(.92)}
+.reaction-btn.mine{border-color:var(--gold);background:rgba(251,191,36,.22);box-shadow:0 0 0 1px rgba(251,191,36,.45)}
+.reaction-btn.mine b{color:var(--gold)}
+@media(max-width:420px){
+  .profile-banner{height:96px}
+  .player-banner{height:84px}
+  .reaction-btn{padding:4px 7px;font-size:.9rem}
+}

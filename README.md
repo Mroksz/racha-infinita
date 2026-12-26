@@ -46,15 +46,15 @@ Al abrir el juego eliges cómo entrar:
 - **Iniciar sesión con Google** (Google Identity Services): se muestra tu foto, nombre y correo, y tu progreso queda ligado a tu cuenta en este navegador. Puedes cerrar sesión desde la pantalla de inicio para cambiar de cuenta.
 - **Jugar como invitado**: progreso solo local, sin cuenta.
 
-La **tabla global (top 10)** está preparada para Firebase Firestore, pero **todavía no está conectada**: sin configuración, la tabla muestra solo tu marca local y un aviso, sin jugadores inventados.
+La **tabla global** corre sobre Firebase Firestore (proyecto propio `racha-infinita`, independiente de RESPAWN): todos los que ya jugaron aparecen ordenados por puntos, con foto, nombre y banner personalizable.
 
-### Conectar Firebase (pendiente de Jaret)
+Debajo del top está **💬 Comentarios**, en vivo: cada comentario muestra foto y nombre del usuario, hora relativa y reacciones (❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀, una por usuario por comentario, con conteos y la tuya marcada). Comentan las cuentas de Google y los invitados con nombre (máx. 280 caracteres); cada quien puede borrar su propio comentario. Los comentarios viven en la colección `comments` de Firestore (`uid`, `name`, `photo`, `photoMeta`, `text`, `createdAt`, `reactions` mapa uid→emoji).
 
-1. Crear el proyecto en [Firebase Console](https://console.firebase.google.com/) y registrar una app web.
-2. En **Authentication → Sign-in method**, activar **Google** y agregar `mroksz.github.io` a los dominios autorizados.
-3. Crear **Firestore Database** en modo producción.
-4. Pegar el `firebaseConfig` público en `config.js` (sustituir el `null`).
-5. Publicar estas reglas de Firestore (lectura pública de la tabla; cada quien escribe solo su documento):
+En **👤 Perfil → Personaliza tu perfil** cada usuario (Google o invitado) puede cambiar su nombre visible, subir foto/GIF y poner su **🖼️ banner** (imagen o GIF, editor rectangular 3:1 con arrastre + zoom/pinza; imagen comprimida ~900×300, GIF animado hasta 300 KB con `bannerMeta`). El banner se muestra en el perfil, como fondo sutil de su fila en el top y en la tarjeta de estadísticas, y se sincroniza a Firestore en `users` y `leaderboard` (`banner`/`bannerMeta`), separado por cuenta como la foto.
+
+### Firebase (ya conectado)
+
+El proyecto `racha-infinita` ya está creado con Authentication (Google + anónimo para invitados), Firestore en modo producción y `racha.soymr.fun` como dominio autorizado; el `firebaseConfig` público vive en `config.js`. Las reglas de Firestore permiten lectura pública de `leaderboard` y `comments`, escritura de cada quien en su propio documento, reacciones de cualquier usuario autenticado sobre comentarios y borrado solo del comentario propio; `users` es privado (dueño/admin) y nunca guarda correos en claro. Regla base de la tabla:
 
 ```
 rules_version = '2';
@@ -69,7 +69,7 @@ service cloud.firestore {
 }
 ```
 
-Con eso, al terminar una partida con sesión de Google se sube tu récord a la colección `leaderboard` (nombre, foto, récord, racha, nivel y fecha) solo si supera el guardado, y la pantalla de inicio muestra el top 10 global.
+Al jugar con Google o como invitado con nombre, tu marca (nombre, foto, banner, récord, racha, nivel, partidas y fecha) se sincroniza a `leaderboard` y tu progreso completo a `users`, sin mezclar cuentas.
 
 > Nota: Racha Infinita usa su propio proyecto de Firebase (`racha-infinita`), independiente de RESPAWN, con `racha.soymr.fun` como dominio autorizado en Firebase Authentication. El modo invitado funciona siempre.
 
@@ -103,5 +103,5 @@ python3 -m http.server 8000
 - `index.html` — estructura y metadatos.
 - `styles.css` — diseño móvil primero, sin frameworks.
 - `script.js` — lógica completa del juego.
-- `config.js` — plantilla de configuración de Firebase (vacía hasta conectar el proyecto).
+- `config.js` — configuración pública de Firebase (proyecto `racha-infinita`).
 - `cover.webp` — portada del juego.
