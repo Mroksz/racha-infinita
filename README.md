@@ -9,7 +9,7 @@ Proyecto de [SoyMr](https://soymr.fun).
 - Cada reto tiene su propio temporizador. Acierta para mantener tu **racha 🔥** y subir de **nivel**; falla y pierdes una de tus **3 vidas ❤️**.
 - Cada nivel los retos son más rápidos y difíciles. Cada 3 niveles puedes recuperar una vida.
 - Ganas **monedas 🪙** por acierto (extra cada 5 de racha) y las gastas en poderes:
-  - 🛡️ **Escudo** (30🪙): absorbe un error.
+  - ❤️ **Apoyo**: gratis; cada 10 corazones +8🪙 y +2s.
   - ⏳ **+3 segundos** (20🪙).
   - ⏭️ **Saltar reto** (15🪙).
 - El **combo** multiplica tus puntos hasta x5 según tu racha.

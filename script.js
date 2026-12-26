@@ -85,7 +85,7 @@ const esc = (t = "") => String(t).replace(/[&<>"']/g, (c) =>
 const S = {
   playing: false, paused: false, score: 0, coins: progressGet("coins", 0),
   lives: 3, streak: 0, bestStreakRun: 0, level: 1, xp: 0, round: 0,
-  likes: 0, shield: false, sound: store.get("sound", true),
+  likes: 0, sound: store.get("sound", true),
   best: progressGet("best", 0), bestStreak: progressGet("bestStreak", 0),
   bestLevel: progressGet("bestLevel", 1), games: progressGet("games", 0),
   deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true, bestAtStart: 0
@@ -216,15 +216,9 @@ function hud() {
   $("roundLabel").textContent = "Reto " + S.round;
   $("likes").textContent = (S.likes % 10) + "/10";
   $("soundBtn").textContent = S.sound ? "🔊" : "🔇";
-  $("shieldBtn").classList.toggle("armed", S.shield);
-  $("shieldLabel").textContent = S.shield ? "¡Activo!" : "Escudo 30🪙";
   $("diffLabel").textContent = "⚡ " + baseTime().toFixed(1) + "s";
   const canUse = S.playing && !S.paused && !S.locked;
   $("likeBtn").disabled = !(S.playing && !S.paused);
-  const hasHint = [...document.querySelectorAll("#playArea .opt:not(:disabled)")]
-    .some(b => b.dataset.correct === "0");
-  $("hintBtn").disabled = !canUse || S.coins < 10 || !hasHint;
-  $("shieldBtn").disabled = !canUse || S.shield || S.coins < 30;
   $("timeBtn").disabled = !canUse || S.coins < 20;
   $("skipBtn").disabled = !canUse || S.coins < 15;
 }
@@ -314,10 +308,6 @@ function fail(msg) {
   $("card").classList.add("bad");
   const fb = $("feedback"); fb.className = "feedback no"; fb.textContent = msg;
   sfx.bad(); buzz([60, 40, 90]);
-  if (S.shield) {
-    S.shield = false; toast("🛡️ ¡El escudo te salvó!"); hud();
-    delay(nextRound, 850); return;
-  }
   S.lives--; S.streak = 0; hud();
   if (S.lives <= 0) { setTimeout(gameOver, 850); return; }
   delay(nextRound, 850);
@@ -368,7 +358,7 @@ function nextRound() {
      sequence: gameSequence, chain: gameChain, count: gameCount,
      gridmemory: gameGridMemory, anagram: gameAnagram,
      compare: gameCompare, logic: gameLogic })[type]();
-  hud(); // refresca botones laterales según el reto (pista solo si hay opciones)
+  hud(); // refresca botones laterales según el estado del reto
 }
 
 /* ---------- Mini-retos ---------- */
@@ -1003,7 +993,6 @@ function gameLogic() {
 function bindOptions(area, isRight, failMsg, points = 110) {
   const btns = [...area.querySelectorAll(".opt")];
   btns.forEach(btn => {
-    btn.dataset.correct = isRight(btn) ? "1" : "0"; // para la pista 💡
     btn.addEventListener("pointerdown", () => {
       if (S.locked || S.paused || btn.disabled) return;
       isRight(btn) ? win(points) : fail(failMsg);
@@ -1079,7 +1068,7 @@ function startGame() {
   if (access === "choose") { toast("👆 Primero inicia sesión o entra como invitado"); return; }
   cleanup(); cancelAnimationFrame(S.raf);
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
-    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, shield: false, lastType: "" });
+    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, lastType: "" });
   S.bestAtStart = S.best;
   S.games++; progressSet("games", S.games); touchProgress(); syncLeaderboard({ render:false });
   shownScore = 0; unlockAudio(); sfx.good();
@@ -1117,10 +1106,6 @@ function spend(cost, fn, msg) {
   if (S.coins < cost) { toast(`🪙 Te faltan monedas (${cost})`); sfx.bad(); return; }
   S.coins -= cost; progressSet("coins", S.coins); fn(); touchProgress(); scheduleCloudSync(); toast(msg); sfx.coin(); hud();
 }
-$("shieldBtn").addEventListener("click", () => {
-  if (S.shield) { toast("🛡️ Ya tienes escudo activo"); return; }
-  spend(30, () => { S.shield = true; }, "🛡️ Escudo activado");
-});
 $("timeBtn").addEventListener("click", () =>
   spend(20, () => { S.deadline += 3000; S.duration += 3000; }, "⏳ +3 segundos"));
 $("skipBtn").addEventListener("click", () => {
@@ -1136,16 +1121,6 @@ $("likeBtn").addEventListener("click", () => {
     toast("❤️ ¡Apoyo x10! +8🪙 y +2s"); sfx.coin();
   }
   hud();
-});
-$("hintBtn").addEventListener("click", () => {
-  if (!S.playing || S.locked || S.paused) return;
-  const wrong = [...document.querySelectorAll("#playArea .opt:not(:disabled)")]
-    .filter(b => b.dataset.correct === "0");
-  if (!wrong.length) { toast("💡 Aquí no hay opciones que eliminar"); return; }
-  spend(10, () => {
-    const btn = pick(wrong);
-    btn.disabled = true; btn.classList.add("eliminated");
-  }, "💡 ¡Una opción incorrecta eliminada!");
 });
 $("modeBtn").addEventListener("click", () => {
   store.set("mode", S.pc ? "mobile" : "pc");
@@ -1964,14 +1939,14 @@ $("adminRefresh").addEventListener("click", () => renderAdmin(true));
 
 /* ---------- Manual de juegos ---------- */
 const MANUAL_GENERAL = [
-  { icon:"🎯", name:"Objetivo y vidas", how:"Sobrevive al feed infinito de retos cortos. Empiezas con 3 vidas: cada error o tiempo agotado te quita una (salvo que tengas escudo). Cada 3 niveles recuperas una vida si te falta.",
+  { icon:"🎯", name:"Objetivo y vidas", how:"Sobrevive al feed infinito de retos cortos. Empiezas con 3 vidas: cada error o tiempo agotado te quita una. Cada 3 niveles recuperas una vida si te falta.",
     win:"Ganas puntos por reto + bonus por rapidez, multiplicados por tu combo. Al perder las 3 vidas termina la partida y tu récord queda guardado en tu cuenta.",
     controls:"Móvil: toca y desliza. PC: ratón, Espacio/Enter para empezar, P para pausa, 1–4 para opciones, WASD y flechas." },
   { icon:"🔥", name:"Racha, combo y niveles", how:"Cada acierto suma racha. El combo sube cada 5 aciertos seguidos (x1 hasta x5) y multiplica los puntos. Cada 5 aciertos subes de nivel.",
     win:"Al subir de nivel el tiempo base baja (de 7.2s hasta 2.8s), los retos se hacen más difíciles y se desbloquean retos cerebrales en los niveles 2, 3 y 4.",
     controls:"La barra superior muestra nivel, XP, racha, récord y el tiempo base ⚡ de cada reto." },
   { icon:"🪙", name:"Monedas y botones laterales", how:"Ganas monedas al acertar (más cada 5 de racha). Los botones de la derecha te ayudan durante el reto.",
-    win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. 💡 Pista 10🪙: elimina una opción incorrecta. 🛡️ Escudo 30🪙: te salva de un error. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
+    win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
     controls:"Se tocan con el dedo o clic. Solo funcionan durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
     win:"En 🌎 Top global manda quien tenga más puntos. Toca a un jugador para ver sus estadísticas y vuelve a tocarlo (o la ✕) para cerrar.",
@@ -1992,7 +1967,7 @@ const MANUAL_GAMES = [
   { id:"pair", icon:"🃏", name:"Pareja", how:"Entre las cartas hay exactamente dos iguales. Encuentra la pareja y toca ambas.", win:"Ganas al tocar las dos idénticas. Pierdes si tocas una sin pareja.", controls:"Dedo o clic." },
   { id:"rhythm", icon:"🥁", name:"Ritmo", how:"Escucha y cuenta los golpes del tambor. Después repite el mismo número de golpes tocando el botón.", win:"Ganas al completar los golpes. Pierdes si se acaba el tiempo (no puedes pasarte: al llegar al número, ganas).", controls:"Botón TOCA EL RITMO o Espacio. Sube el volumen 🔊." },
   { id:"safe", icon:"💣", name:"Esquiva", how:"La cuadrícula está llena de bombas y solo hay una zona segura verde. Tócala.", win:"Ganas al tocar la zona segura. Pierdes si tocas una bomba.", controls:"Dedo o clic. Es rápido: busca el verde." },
-  { id:"word", icon:"🔤", name:"Palabra", how:"A la palabra le falta una letra (el emoji es la pista). Elige la letra que la completa.", win:"Ganas con la letra correcta. Pierdes con otra.", controls:"Toca la opción o pulsa 1–3." },
+  { id:"word", icon:"🔤", name:"Palabra", how:"A la palabra le falta una letra (el emoji te ayuda). Elige la letra que la completa.", win:"Ganas con la letra correcta. Pierdes con otra.", controls:"Toca la opción o pulsa 1–3." },
   { id:"cards", icon:"🂡", name:"Cartas", how:"Ves una carta y debes adivinar si la siguiente será mayor o menor. El As vale 1 y la K vale 13.", win:"Ganas si aciertas mayor/menor. Pierdes si sale lo contrario.", controls:"Toca Mayor/Menor o pulsa 1–2." },
   { id:"osu", icon:"🎵", name:"Osu!", how:"Haz clic en los círculos numerados en orden: 1, 2, 3… El círculo que sigue está marcado en dorado.", win:"Ganas al completar la secuencia. Pierdes si tocas un círculo fuera de orden.", controls:"Ratón o dedo. Ideal en modo PC 🖥️." },
   { id:"aim", icon:"🎯", name:"Puntería", how:"Aparece un objetivo cada vez: acierta la cantidad que pide el contador. Cada clic fuera del objetivo cuenta como fallo.", win:"Ganas al llegar a los aciertos. Pierdes con 3 fallos o sin tiempo.", controls:"Ratón o dedo, rápido y preciso." },
@@ -2001,7 +1976,7 @@ const MANUAL_GAMES = [
   { id:"chain", icon:"⛓️", name:"Cadena", how:"Resuelve la operación completa paso a paso, respetando paréntesis y multiplicaciones antes que sumas/restas.", win:"Ganas con el resultado exacto. Pierdes con otro.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
   { id:"count", icon:"👀", name:"Cuenta", how:"Cuenta cuántos emojis del tipo pedido hay entre distractores muy parecidos. No cuentes los otros.", win:"Ganas con la cantidad exacta. Pierdes si te equivocas por uno.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
   { id:"gridmemory", icon:"🗺️", name:"Posiciones", how:"Memoriza qué casillas se iluminan y en qué orden. Después tócalas en el mismo orden.", win:"Ganas al repetir todas las posiciones. Pierdes si tocas una que no sigue.", controls:"Dedo o clic en la cuadrícula.", level:"Nivel 3+" },
-  { id:"anagram", icon:"🔀", name:"Anagrama", how:"Ordena las letras revueltas para formar la palabra (el emoji es la pista), tocándolas en orden.", win:"Ganas al formar la palabra. Pierdes si tocas una letra que no sigue.", controls:"Dedo/clic en las letras, o teclea la letra en PC.", level:"Nivel 3+" },
+  { id:"anagram", icon:"🔀", name:"Anagrama", how:"Ordena las letras revueltas para formar la palabra (el emoji te ayuda), tocándolas en orden.", win:"Ganas al formar la palabra. Pierdes si tocas una letra que no sigue.", controls:"Dedo/clic en las letras, o teclea la letra en PC.", level:"Nivel 3+" },
   { id:"compare", icon:"⚖️", name:"¿Cuál es mayor?", how:"Calcula las dos expresiones y elige la que dé el resultado mayor. No te fíes de la primera impresión.", win:"Ganas eligiendo la mayor. Pierdes con la menor.", controls:"Toca la opción o pulsa 1–2.", level:"Nivel 4+" },
   { id:"logic", icon:"🧠", name:"Lógica", how:"Dos afirmaciones unidas por Y u O. Con Y ambas deben ser verdad; con O basta que una lo sea. Decide si el conjunto es verdadero o falso.", win:"Ganas si aciertas. Pierdes si eliges lo contrario.", controls:"Toca Verdadero/Falso o pulsa 1–2.", level:"Nivel 4+" }
 ];
