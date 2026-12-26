@@ -656,43 +656,46 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 .player-name-row strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #authGuest>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* ---------- Top global: banner + reacciones + Ver perfil ----------
-   Cada fila muestra solo banner de fondo (o degradado), foto+nombre,
-   reacciones puestas a ese jugador, puntos y «Ver perfil». La info
-   completa y sus comentarios viven en la tarjeta de perfil. */
+/* ---------- Top global: filas compactas de una sola línea ----------
+   Como la tabla anterior: medalla/número, avatar, nombre, reacciones
+   puestas chicas, puntos y 😊 chico. Banner de fondo bien recortado
+   (cover, sin deformar ni ovalar) con degradado oscuro para leer.
+   Sin botón «Ver perfil»: clic derecho en PC / toque o clic abre el
+   perfil; la info completa y sus comentarios viven en la tarjeta. */
+.top-hint{display:block;margin-top:2px;font-size:.78rem;font-weight:600;color:var(--muted)}
 .top-list li.top-row{position:relative;display:block;overflow:hidden;padding:0;
+  margin-bottom:8px;border-radius:16px;
   background:linear-gradient(120deg,rgba(124,58,237,.38),rgba(236,72,153,.26) 55%,rgba(59,7,100,.55));
-  border:1px solid rgba(255,255,255,.16);border-radius:18px}
-.top-banner-bg{position:absolute;inset:0;pointer-events:none}
-.top-banner-bg img{position:absolute;inset:0;width:100%!important;height:100%!important;
-  min-width:0;object-fit:cover;border-radius:0}
+  border:1px solid rgba(255,255,255,.16)}
+.top-list li.top-row .top-banner-bg{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.top-list li.top-row .top-banner-bg img{position:absolute;inset:0;
+  width:100%!important;height:100%!important;min-width:0;aspect-ratio:auto;
+  object-fit:cover;object-position:center;border-radius:0!important;flex:none}
 .top-banner-bg::after{content:"";position:absolute;inset:0;
-  background:linear-gradient(90deg,rgba(10,8,24,.72),rgba(10,8,24,.38) 55%,rgba(10,8,24,.62)),
-             linear-gradient(0deg,rgba(10,8,24,.55),transparent 60%)}
-.top-row-main,.top-row-foot,.top-row .player-palette{position:relative;z-index:1}
-.top-row-main{display:flex;align-items:center;gap:10px;padding:12px 14px 6px;
-  text-shadow:0 1px 6px rgba(0,0,0,.65)}
+  background:linear-gradient(90deg,rgba(10,8,24,.72),rgba(10,8,24,.38) 55%,rgba(10,8,24,.62))}
+.top-row-main,.top-row .player-palette{position:relative;z-index:1}
+.top-row-main{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;
+  padding:10px 12px;min-height:60px;text-shadow:0 1px 6px rgba(0,0,0,.65)}
 .top-row-main em{flex:none;width:38px;min-width:38px;text-align:center}
-.top-row .top-name{color:#fff}
+.top-row .top-name{color:#fff;flex:1 1 auto;min-width:0}
 .top-row.me{border-color:rgba(251,191,36,.65)}
 .top-row.me .top-name{color:#fde68a}
 .top-row.selected{border-color:var(--gold);box-shadow:0 0 0 1px rgba(251,191,36,.5)}
-.top-row-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 14px 12px}
-.top-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1 1 150px;min-width:0}
-.top-reactions .reaction-placed{background:rgba(10,8,24,.55);backdrop-filter:blur(3px)}
-.top-reactions .reaction-person-name{max-width:84px}
-.reaction-more{font-size:.76rem;font-weight:900;color:rgba(255,255,255,.85)}
-.top-react-btn,.top-view-btn{flex:none;border:1px solid rgba(255,255,255,.35);
-  background:rgba(10,8,24,.55);color:#fff;border-radius:999px;cursor:pointer;
-  font:inherit;font-weight:900;backdrop-filter:blur(3px)}
-.top-react-btn{width:40px;height:40px;font-size:1.05rem;line-height:1}
-.top-view-btn{padding:9px 16px;font-size:.88rem;min-height:40px;
-  background:linear-gradient(90deg,var(--accent),var(--pink));border-color:transparent}
-.top-react-btn:active,.top-view-btn:active{transform:scale(.95)}
-.top-react-btn:focus-visible,.top-view-btn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-.top-row .player-palette{margin:0 14px 12px;background:rgba(10,8,24,.62);backdrop-filter:blur(4px)}
+.top-reactions{display:flex;flex-wrap:nowrap;align-items:center;gap:4px;flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden}
+.top-reactions .reaction-placed{flex-wrap:nowrap;gap:3px;padding:2px 7px 2px 5px;
+  font-size:.82rem;background:rgba(10,8,24,.55);backdrop-filter:blur(3px)}
+.top-reactions .reaction-person .avatar-wrap,
+.top-reactions .reaction-person .avatar-fallback{width:16px!important;height:16px!important;min-width:16px;font-size:.55rem}
+.reaction-more{font-size:.7rem;font-weight:900;color:rgba(255,255,255,.85)}
+.top-row-main b{flex:none;margin-left:0}
+.top-react-btn{flex:none;width:32px;height:32px;font-size:.95rem;line-height:1;
+  border:1px solid rgba(255,255,255,.35);background:rgba(10,8,24,.55);color:#fff;
+  border-radius:999px;cursor:pointer;font-family:inherit;font-weight:900;backdrop-filter:blur(3px)}
+.top-react-btn:active{transform:scale(.95)}
+.top-react-btn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.top-row .player-palette{margin:0 12px 10px;background:rgba(10,8,24,.62);backdrop-filter:blur(4px)}
 .sheet .top-row,.sheet .top-row *{touch-action:pan-y}
-/* Reacciones y comentarios dentro de «Ver perfil» */
+/* Reacciones y comentarios dentro del perfil del jugador */
 .player-reactions{margin-top:14px;text-align:left}
 .player-reactions h4,.player-comments h3{margin:0 0 8px;font-size:.8rem;
   letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.6)}
@@ -700,11 +703,10 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 .player-comments{margin-top:18px}
 .player-comments .comment{background:rgba(255,255,255,.05)}
 @media(max-width:420px){
-  .top-row-main{padding:10px 12px 4px;gap:8px}
-  .top-row-main em{width:32px;min-width:32px}
-  .top-row-foot{padding:4px 12px 10px}
-  .top-view-btn{padding:8px 13px;font-size:.84rem}
-  .top-reactions .reaction-person-name{max-width:64px}
+  .top-row-main{padding:8px 10px;gap:8px;min-height:54px}
+  .top-row-main em{width:30px;min-width:30px}
+  .top-row-main .avatar-wrap,.top-row-main .avatar-fallback{width:36px!important;height:36px!important;min-width:36px}
+  .top-reactions .reaction-placed{padding:2px 6px 2px 4px;font-size:.78rem}
+  .top-react-btn{width:30px;height:30px}
 }
-body.pc .top-row-main{padding:14px 18px 6px}
-body.pc .top-row-foot{padding:4px 18px 14px}
+body.pc .top-row-main{padding:10px 14px}

@@ -1963,8 +1963,7 @@ function closePlayerCard({ save = true } = {}) {
   stopComments(); commentDraft = "";
   document.querySelectorAll(".top-row").forEach(row => {
     row.classList.remove("selected");
-    row.querySelector("[data-view-profile]")
-      ?.setAttribute("aria-expanded", "false");
+    row.setAttribute("aria-expanded", "false");
   });
   if (sheet) sheet.scrollTop = scrollTop;
   if (save && wasOwn && access !== "choose") {
@@ -2018,12 +2017,14 @@ function mergeRow(a, b) {
     isMe: !!(a.isMe || b.isMe) };
 }
 
-/* ---------- Filas del Top: banner + reacciones + Ver perfil ----------
-   Cada fila muestra solo banner (fondo, o degradado si no tiene),
-   foto+nombre, reacciones ya puestas a ese jugador (con quién las
-   puso), puntos y «Ver perfil». La info completa vive en la tarjeta
-   de perfil. Reacciones en leaderboard/{uid}.reactions, mapa
-   uid -> {emoji, name, photo}, una por usuario. */
+/* ---------- Filas del Top: compactas, una sola línea ----------
+   Como la tabla anterior: medalla/número, avatar, nombre, reacciones
+   puestas chicas, puntos y 😊 chico, con el banner de fondo bien
+   recortado. Sin botón «Ver perfil»: el perfil se abre con clic
+   derecho en PC y toque/clic normal. La info completa y sus
+   comentarios viven en la tarjeta de perfil. Reacciones en
+   leaderboard/{uid}.reactions, mapa uid -> {emoji, name, photo},
+   una por usuario. */
 function placedReactionsHtml(reactions, { compact = false } = {}) {
   const map = (reactions && typeof reactions === "object") ? reactions : {};
   const myUid = storedCloudUid();
@@ -2038,12 +2039,12 @@ function placedReactionsHtml(reactions, { compact = false } = {}) {
   const mine = myUid ? reactionOf(map[myUid]).emoji : "";
   return PLAYER_REACTIONS.filter((e) => groups.has(e)).map((e) => {
     const people = groups.get(e);
-    const shown = compact ? people.slice(0, 4) : people;
+    const shown = compact ? people.slice(0, 3) : people;
     const who = shown.map((person) =>
       `<span class="reaction-person" title="${esc(person.name)}">` +
       (person.photo ? avatarHtml(person.photo)
         : `<span class="avatar-fallback">${esc((person.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`) +
-      `<span class="reaction-person-name">${esc(person.name)}</span></span>`).join("");
+      (compact ? "" : `<span class="reaction-person-name">${esc(person.name)}</span>`) + `</span>`).join("");
     const extra = compact && people.length > shown.length
       ? `<span class="reaction-more">+${people.length - shown.length}</span>` : "";
     return `<span class="reaction-placed${mine === e ? " mine" : ""}" title="${esc(people.map((x) => x.name).join(", "))}">${e}${who}${extra}</span>`;
@@ -2063,16 +2064,15 @@ function topRowHtml(r, i, rankLabel = null) {
   const banner = safeImgSrc(r.banner);
   const paletteOpen = openPlayerPaletteFor === key;
   const placed = placedReactionsHtml(r.reactions, { compact: true });
-  return `<li class="top-row${isOwnRow(r) ? " me" : ""}${key === selectedPlayerKey ? " selected" : ""}${banner ? " has-banner" : ""}" data-i="${i}" data-key="${esc(key)}">` +
+  const name = esc(r.name || "Jugador") + (isOwnRow(r) ? " (tú)" : "");
+  return `<li class="top-row${isOwnRow(r) ? " me" : ""}${key === selectedPlayerKey ? " selected" : ""}${banner ? " has-banner" : ""}" data-i="${i}" data-key="${esc(key)}" role="button" tabindex="0" aria-expanded="${key === selectedPlayerKey}" title="Ver perfil de ${name}">` +
     (banner ? `<span class="top-banner-bg" aria-hidden="true"><img src="${esc(banner)}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(r.bannerMeta)}></span>` : "") +
     `<div class="top-row-main"><em>${rankLabel || ["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>` +
     avatarHtml(safeImgSrc(r.photo), r.photoMeta) +
-    `<span class="top-name">${esc(r.name || "Jugador")}${isOwnRow(r) ? " (tú)" : ""}</span>` +
-    `<b>${Number(r.best) || 0} pts</b></div>` +
-    `<div class="top-row-foot">` +
-      `<span class="top-reactions">${placed}</span>` +
-      `<button type="button" class="top-react-btn" data-player-palette="${esc(key)}" aria-expanded="${paletteOpen}" aria-label="Reaccionar a ${esc(r.name || "este jugador")}" title="Reaccionar">${paletteOpen ? "✕" : "😊"}</button>` +
-      `<button type="button" class="top-view-btn" data-view-profile="${esc(key)}" aria-expanded="${key === selectedPlayerKey}">Ver perfil</button>` +
+    `<span class="top-name">${name}</span>` +
+    (placed ? `<span class="top-reactions">${placed}</span>` : "") +
+    `<b>${Number(r.best) || 0} pts</b>` +
+    `<button type="button" class="top-react-btn" data-player-palette="${esc(key)}" aria-expanded="${paletteOpen}" aria-label="Reaccionar a ${name}" title="Reaccionar">${paletteOpen ? "✕" : "😊"}</button>` +
     `</div>` +
     (paletteOpen ? playerPaletteHtml(r) : "") +
     `</li>`;
@@ -2275,12 +2275,6 @@ async function renderLeaderboard() {
 }
 function bindTopRows(box) {
   const rowOf = (key) => (leaderboardCache || []).find(x => playerKeyOf(x) === key);
-  box.querySelectorAll("[data-view-profile]").forEach((btn) =>
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const r = rowOf(btn.dataset.viewProfile);
-      if (r) showPlayer(r);
-    }));
   box.querySelectorAll("[data-player-palette]").forEach((btn) =>
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2293,13 +2287,23 @@ function bindTopRows(box) {
       e.stopPropagation();
       togglePlayerReaction(btn.dataset.playerReact, btn.dataset.emoji);
     }));
-  // Tocar la fila (fuera de botones/reacciones) también abre su perfil.
-  box.querySelectorAll(".top-row").forEach((row) =>
-    row.addEventListener("click", (e) => {
-      if (e.target.closest("button, .reaction-placed, .reaction-palette")) return;
+  // Sin botón «Ver perfil»: clic derecho en PC (sin menú del navegador),
+  // toque en móvil o clic izquierdo abren el perfil; Enter/Espacio también.
+  box.querySelectorAll(".top-row").forEach((row) => {
+    const open = (e, force = false) => {
+      if (e.target.closest("button, .reaction-palette")) return;
+      if (!force && e.target.closest(".reaction-placed")) return;
       const r = rowOf(row.dataset.key);
       if (r) showPlayer(r);
-    }));
+    };
+    row.addEventListener("click", open);
+    row.addEventListener("contextmenu", (e) => { e.preventDefault(); open(e, true); });
+    row.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      if (e.target.closest("button")) return;
+      e.preventDefault(); open(e);
+    });
+  });
 }
 function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   if (!r) return;
@@ -2356,8 +2360,7 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   document.querySelectorAll(".top-row").forEach(row => {
     const active = row.dataset.key === key;
     row.classList.toggle("selected", active);
-    row.querySelector("[data-view-profile]")
-      ?.setAttribute("aria-expanded", String(active));
+    row.setAttribute("aria-expanded", String(active));
   });
   if (keepScroll && sheet) sheet.scrollTop = scrollTop;
   if (own) saveProgress(false); // tus estadísticas quedan guardadas al abrirlas
@@ -2547,7 +2550,7 @@ async function syncLeaderboardNow(options = {}) {
 }
 
 
-/* ---------- Comentarios por jugador, dentro de «Ver perfil» ----------
+/* ---------- Comentarios por jugador, dentro de su perfil ----------
    Ya no hay comentarios generales en el Top: cada jugador tiene los
    suyos en su tarjeta. Colección comments: {uid, targetUid, name,
    photo, text, createdAt, reactions: {uid: {emoji, name, photo}}} —
@@ -3143,9 +3146,9 @@ const MANUAL_GENERAL = [
     win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
-    win:"En 🌎 Top global manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos. Toca «Ver perfil» para ver su info completa (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérrala con la ✕ o tocando «Ver perfil» otra vez.",
+    win:"En 🌎 Top global manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso. Con 😊 reaccionas a cualquier jugador del top (una reacción por usuario, la tuya en dorado; toca la misma otra vez para quitarla)." },
-  { icon:"💬", name:"Comentarios y reacciones", how:"Cada jugador tiene sus comentarios dentro de «Ver perfil» en el 🌎 Top global: se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
+  { icon:"💬", name:"Comentarios y reacciones", how:"Cada jugador tiene sus comentarios dentro de su perfil en el 🌎 Top global (toca su fila; en PC también con clic derecho): se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Borra tu propio comentario con 🗑️ cuando quieras.",
     controls:"En cada comentario y en cada jugador solo se ven las reacciones ya puestas, con la foto y el nombre de quien las puso. Toca 😊 para abrir la paleta (❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀), elige una y toca la misma otra vez para quitarla. Solo una reacción por usuario; la tuya queda marcada en dorado." },
   { icon:"📬", name:"Feedback para SoyMr", how:"En 👤 Perfil, debajo de tu banner, está la sección 💬 Feedback: cuéntale a SoyMr qué te gustó, qué falló o qué juego quieres ver.",
