@@ -156,8 +156,12 @@ const S = {
   likes: 0, sound: store.get("sound", true),
   best: progressGet("best", 0), bestStreak: progressGet("bestStreak", 0),
   bestLevel: progressGet("bestLevel", 1), games: progressGet("games", 0),
-  deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true, bestAtStart: 0
+  deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true, bestAtStart: 0,
+  // Máquina de fases para el watchdog: idle | round | transition | over.
+  phase: "idle", phaseAt: Date.now(), transitionSeq: 0, advanceTimer: 0, advanceToOver: false
 };
+const setPhase = (p) => { S.phase = p; S.phaseAt = Date.now(); };
+const safeCall = (fn) => { try { const r = fn(); if (r && r.catch) r.catch(() => {}); } catch (e) { console.error(e); } };
 function saveProgress(touch = false) {
   if (access === "choose") return;
   progressSet("coins", S.coins); progressSet("best", S.best);
@@ -409,44 +413,72 @@ function setCard(tag, title, hint) {
   $("playArea").innerHTML = "";
   return $("playArea");
 }
+/* Avance garantizado entre retos: se programa ANTES que cualquier efecto
+   (sonido, sincronización, render) para que un error ahí nunca deje la
+   partida trabada en la tarjeta de acierto/fallo. El token evita que el
+   temporizador y el watchdog avancen dos veces. */
+function scheduleAdvance(ms, toGameOver) {
+  const seq = ++S.transitionSeq;
+  S.advanceToOver = !!toGameOver;
+  clearTimeout(S.advanceTimer);
+  const tick = () => {
+    if (seq !== S.transitionSeq || S.phase !== "transition") return;
+    // Pausa real (overlay visible): el siguiente reto espera a reanudar.
+    // El fin de partida NO espera: siempre debe aparecer.
+    if (S.paused && !toGameOver) { S.advanceTimer = setTimeout(tick, 150); return; }
+    advanceNow(seq);
+  };
+  S.advanceTimer = setTimeout(tick, ms);
+}
+function advanceNow(seq = S.transitionSeq) {
+  if (seq !== S.transitionSeq || S.phase !== "transition") return;
+  S.transitionSeq++; clearTimeout(S.advanceTimer);
+  if (S.lives <= 0) gameOver(); else nextRound(); // manda vidas, no una bandera vieja
+}
 function win(points = 100) {
-  if (S.locked || S.paused) return; S.locked = true;
+  if (S.locked || S.paused || !S.playing) return; S.locked = true;
+  setPhase("transition");
   cancelAnimationFrame(S.raf); cleanup();
-  const gained = Math.round((points + timeLeftFrac() * 60) * combo());
-  S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
-  if (S.score > S.best) { S.best = S.score; progressSet("best", S.best); }
-  S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun); progressSet("bestStreak", S.bestStreak);
-  animateScore();
-  S.xp++;
-  const coinGain = 2 + rand(4) + (S.streak % 5 === 0 ? 8 : 0);
-  S.coins += coinGain; progressSet("coins", S.coins);
-  $("card").classList.add("good");
-  const fb = $("feedback"); fb.className = "feedback ok";
-  fb.textContent = pick(["¡Eso! 🔥", "¡Perfecto! ⚡", "¡Vas volando! 🚀", "¡Imparable! 💥"]) + ` +${gained} · +${coinGain}🪙`;
-  sfx.good(); if (coinGain >= 8) sfx.coin(); buzz(25); burst();
-  if (S.xp % 5 === 0) {
-    S.level++; sfx.level();
-    S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel);
-    const unlock = {2:"🧠 ¡Retos cerebrales: espejos y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
-      4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
-      6:"💀 Cuadrículas 4×4 y sumas más grandes",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
-    delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
-    if (S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
-  }
-  touchProgress(); scheduleCloudSync();
-  hud();
-  delay(nextRound, 620);
+  scheduleAdvance(620, false);
+  safeCall(() => {
+    const gained = Math.round((points + timeLeftFrac() * 60) * combo());
+    S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
+    if (S.score > S.best) { S.best = S.score; progressSet("best", S.best); }
+    S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun); progressSet("bestStreak", S.bestStreak);
+    animateScore();
+    S.xp++;
+    const coinGain = 2 + rand(4) + (S.streak % 5 === 0 ? 8 : 0);
+    S.coins += coinGain; progressSet("coins", S.coins);
+    $("card").classList.add("good");
+    const fb = $("feedback"); fb.className = "feedback ok";
+    fb.textContent = pick(["¡Eso! 🔥", "¡Perfecto! ⚡", "¡Vas volando! 🚀", "¡Imparable! 💥"]) + ` +${gained} · +${coinGain}🪙`;
+    sfx.good(); if (coinGain >= 8) sfx.coin(); buzz(25); burst();
+    if (S.xp % 5 === 0) {
+      S.level++; sfx.level();
+      S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel);
+      const unlock = {2:"🧠 ¡Retos cerebrales: espejos y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
+        4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
+        6:"💀 Cuadrículas 4×4 y sumas más grandes",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
+      delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
+      if (S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
+    }
+    touchProgress(); scheduleCloudSync();
+  });
+  safeCall(hud);
 }
 function fail(msg) {
-  if (S.paused) return;
-  if (S.locked) return; S.locked = true;
+  if (S.paused || S.locked || !S.playing) return; S.locked = true;
+  setPhase("transition");
   cancelAnimationFrame(S.raf); cleanup();
-  $("card").classList.add("bad");
-  const fb = $("feedback"); fb.className = "feedback no"; fb.textContent = msg;
-  sfx.bad(); buzz([60, 40, 90]);
-  S.lives--; S.streak = 0; hud();
-  if (S.lives <= 0) { setTimeout(gameOver, 850); return; }
-  delay(nextRound, 850);
+  S.lives--; S.streak = 0;
+  // Última vida o no: el avance queda programado antes que todo lo demás.
+  scheduleAdvance(850, S.lives <= 0);
+  safeCall(() => {
+    $("card").classList.add("bad");
+    const fb = $("feedback"); fb.className = "feedback no"; fb.textContent = msg;
+    sfx.bad(); buzz([60, 40, 90]);
+  });
+  safeCall(hud);
 }
 const roundTimers = new Set();
 function delay(fn, ms) {
@@ -457,7 +489,7 @@ function delay(fn, ms) {
     roundTimers.delete(id);
     if (!S.playing) return;
     if (S.paused) { id = setTimeout(tick, 120); roundTimers.add(id); return; }
-    fn();
+    safeCall(fn); // un error en una fase nunca mata el flujo (watchdog respalda)
   };
   id = setTimeout(tick, ms); roundTimers.add(id);
   return id;
@@ -467,6 +499,43 @@ function cleanup() {
   if (S.cleanup) { try { S.cleanup(); } catch {} S.cleanup = null; }
 }
 
+/* Watchdog anti-trabón: si el estado queda sin reto activo ni overlay de
+   fin de partida por más de ~3 s (transición) o una intro/temporizador
+   muere, recupera solo al siguiente reto o al fin de partida. La pausa
+   real (overlay visible) no cuenta como trabón. */
+function watchdog() {
+  try {
+    const now = Date.now();
+    const overlayHidden = $("overlay").classList.contains("hidden");
+    if (S.playing && S.paused && $("pauseOverlay").classList.contains("hidden")) {
+      // Pausa fantasma: paused=true sin overlay = nadie puede reanudar.
+      S.paused = false; document.body.classList.remove("paused");
+      $("pauseBtn").textContent = "⏸️"; S.phaseAt = now;
+      if (!S.locked && S.phase === "round")
+        startTimer(Math.max(0.3, (S.pauseLeft || S.duration) / 1000));
+      safeCall(hud); return;
+    }
+    if (!S.playing) {
+      if (S.phase === "over" && overlayHidden) showGameOverOverlay();
+      else if (S.phase === "transition" && now - S.phaseAt > 3000) gameOver();
+      return;
+    }
+    if (S.paused) { S.phaseAt = now; return; } // la pausa no suma tiempo de trabón
+    if (!overlayHidden && S.phase !== "over") $("overlay").classList.add("hidden");
+    if (S.phase === "transition" && now - S.phaseAt > 3000) advanceNow();
+    else if (S.phase === "round" && S.locked && now - S.phaseAt > 7000) {
+      // Intro trabada (memoria/ritmo/reacción nunca dio la señal).
+      cleanup(); setPhase("transition"); scheduleAdvance(0, S.lives <= 0);
+    } else if (S.phase === "round" && !S.locked && S.deadline &&
+               performance.now() > S.deadline + 2000) {
+      fail("⏰ ¡Se acabó el tiempo!"); // el rAF del temporizador murió
+    } else if (S.phase === "round" && !S.locked && !S.deadline && now - S.phaseAt > 7000) {
+      cleanup(); setPhase("transition"); scheduleAdvance(0, S.lives <= 0);
+    }
+  } catch (e) { console.error("watchdog", e); }
+}
+setInterval(watchdog, 500);
+
 const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold",
   "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "exactsum",
   "osu", "aim", "keys"];
@@ -474,9 +543,10 @@ const BRAIN = [ // [tipo, nivel que lo desbloquea]
   ["mirror", 2], ["chain", 2], ["count", 2], ["gridmemory", 3],
   ["anagram", 3], ["compare", 4], ["logic", 4]
 ];
-function nextRound() {
+function nextRound(retry = 0) {
   if (!S.playing) return;
-  S.round++; S.locked = false;
+  if (!retry) S.round++;
+  S.locked = false; S.deadline = 0; setPhase("round");
   // Entre más nivel, más peso a los retos cerebrales y menos a los de puro botón.
   const pool = [];
   TYPES.forEach(t => pool.push(t));
@@ -485,16 +555,29 @@ function nextRound() {
   let type = pick(pool), guard = 0;
   while (type === S.lastType && guard++ < 8) type = pick(pool);
   S.lastType = type;
-  hud();
-  ({ tap: gameTap, swipe: gameSwipe, color: gameColor, math: gameMath,
-     odd: gameOdd, timing: gameTiming, memory: gameMemory, hold: gameHold,
-     reaction: gameReaction, order: gameOrder, truefalse: gameTrueFalse,
-     pair: gamePair, rhythm: gameRhythm, safe: gameSafe, word: gameWord,
-     exactsum: gameExactSum, osu: gameOsu, aim: gameAim, keys: gameKeys,
-     mirror: gameMirror, chain: gameChain, count: gameCount,
-     gridmemory: gameGridMemory, anagram: gameAnagram,
-     compare: gameCompare, logic: gameLogic })[type]();
-  hud(); // refresca botones laterales según el estado del reto
+  safeCall(hud);
+  try {
+    ({ tap: gameTap, swipe: gameSwipe, color: gameColor, math: gameMath,
+       odd: gameOdd, timing: gameTiming, memory: gameMemory, hold: gameHold,
+       reaction: gameReaction, order: gameOrder, truefalse: gameTrueFalse,
+       pair: gamePair, rhythm: gameRhythm, safe: gameSafe, word: gameWord,
+       exactsum: gameExactSum, osu: gameOsu, aim: gameAim, keys: gameKeys,
+       mirror: gameMirror, chain: gameChain, count: gameCount,
+       gridmemory: gameGridMemory, anagram: gameAnagram,
+       compare: gameCompare, logic: gameLogic })[type]();
+  } catch (e) {
+    // Un reto que explota al construirse no traba la partida: otro reto,
+    // y si todo falla, fin de partida con «Otra vez» en vez de congelarse.
+    console.error("nextRound", type, e);
+    cleanup(); cancelAnimationFrame(S.raf);
+    if (retry < 3) {
+      setPhase("transition");
+      const seq = ++S.transitionSeq;
+      S.advanceTimer = setTimeout(() => { if (seq === S.transitionSeq) nextRound(retry + 1); }, 200);
+    } else gameOver();
+    return;
+  }
+  safeCall(hud); // refresca botones laterales según el estado del reto
 }
 
 /* ---------- Mini-retos ---------- */
@@ -1247,39 +1330,49 @@ function recordsHtml() {
 function startGame() {
   if (access === "choose") { toast("👆 Primero inicia sesión o entra como invitado"); return; }
   cleanup(); cancelAnimationFrame(S.raf);
+  clearTimeout(S.advanceTimer); S.transitionSeq++;
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
-    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, lastType: "" });
+    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, lastType: "", locked: true });
   S.bestAtStart = S.best;
-  S.games++; progressSet("games", S.games); touchProgress(); syncLeaderboard({ render:false });
+  S.games++; progressSet("games", S.games); touchProgress();
+  safeCall(() => syncLeaderboard({ render:false }));
   shownScore = 0; unlockAudio(); sfx.good();
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
-  hud(); toast("🔥 ¡Mantén la racha!");
+  safeCall(hud); toast("🔥 ¡Mantén la racha!");
   nextRound();
 }
-function gameOver() {
-  S.playing = false; S.paused = false;
-  $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
-  $("pauseBtn").textContent = "⏸️";
-  cleanup(); cancelAnimationFrame(S.raf);
+function showGameOverOverlay() {
   const isRecord = S.score > S.bestAtStart && S.score > 0; // S.best ya sube en vivo
-  S.best = Math.max(S.best, S.score);
-  S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
-  S.bestLevel = Math.max(S.bestLevel, S.level);
-  saveProgress(true);
-  progressSet("lastPlayed", Date.now());
-  saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level,
-    date: new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" }) });
-  sfx.over(); buzz([120, 60, 200]);
   $("overlayTitle").textContent = isRecord ? "🏆 ¡Nuevo récord!" : "💀 Fin de la racha";
   $("overlayText").innerHTML =
     `Hiciste <b>${S.score} puntos</b> · racha de 🔥${S.bestStreakRun} · nivel ${S.level} · ${S.round} retos.` +
-    (isRecord ? "<br>¡Tu mejor marca hasta ahora!" : `<br>Tu récord es ${S.best}. ¿Otra vez?`);
-  renderStart();
-  syncLeaderboard();
+    (isRecord ? "<br>¡Tu mejor marca hasta ahora!" : `<br>Tu récord es ${Math.max(S.best, S.score)}. ¿Otra vez?`);
+  safeCall(() => showPanel("home")); // «Otra vez» siempre a la vista
   $("startBtn").textContent = "🔁 Otra vez";
+  $("startBtn").disabled = access === "choose";
   $("overlay").classList.remove("hidden");
-  hud();
+}
+function gameOver() {
+  if (S.phase === "over" && !S.playing) { showGameOverOverlay(); return; }
+  S.playing = false; S.paused = false; S.locked = true; setPhase("over");
+  S.transitionSeq++; clearTimeout(S.advanceTimer);
+  $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
+  $("pauseBtn").textContent = "⏸️";
+  cleanup(); cancelAnimationFrame(S.raf);
+  S.best = Math.max(S.best, S.score);
+  S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
+  S.bestLevel = Math.max(S.bestLevel, S.level);
+  // Overlay PRIMERO: guardar/renderizar/sincronizar jamás debe impedir
+  // que aparezca el fin de partida con su botón «Otra vez».
+  showGameOverOverlay();
+  safeCall(() => { saveProgress(true); progressSet("lastPlayed", Date.now()); });
+  safeCall(() => saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level,
+    date: new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" }) }));
+  safeCall(() => { sfx.over(); buzz([120, 60, 200]); });
+  safeCall(renderStart);
+  safeCall(() => syncLeaderboard());
+  safeCall(hud);
 }
 function spend(cost, fn, msg) {
   if (S.level < 5) { toast("🔒 Ventajas desde el nivel 5"); return; }
@@ -1291,7 +1384,7 @@ $("timeBtn").addEventListener("click", () =>
   spend(20, () => { S.deadline += 3000; S.duration += 3000; }, "⏳ +3 segundos"));
 $("skipBtn").addEventListener("click", () => {
   if (!S.playing || S.locked || S.paused) return;
-  spend(15, () => { S.locked = true; cancelAnimationFrame(S.raf); cleanup(); hud(); delay(nextRound, 250); }, "⏭️ Saltado, sin perder vida");
+  spend(15, () => { S.locked = true; setPhase("transition"); cancelAnimationFrame(S.raf); cleanup(); scheduleAdvance(250, false); safeCall(hud); }, "⏭️ Saltado, sin perder vida");
 });
 $("likeBtn").addEventListener("click", () => {
   if (S.level < 5) { toast("🔒 Ventajas desde el nivel 5"); return; }

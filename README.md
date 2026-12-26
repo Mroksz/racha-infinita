@@ -13,6 +13,7 @@ Proyecto de [SoyMr](https://soymr.fun).
   - ⏳ **+3 segundos** (20🪙).
   - ⏭️ **Saltar reto** (15🪙).
 - El **combo** multiplica tus puntos hasta x5 según tu racha.
+- Al perder una vida pasas solo al siguiente reto y al perder la última aparece el fin de partida con «🔁 Otra vez»: el avance se programa antes que cualquier efecto/sincronización y un watchdog recupera la partida si una transición, intro o temporizador se traba (la pausa real no cuenta como trabón).
 - Tu récord, mejor racha, nivel máximo, monedas, partidas e historial se guardan **por cuenta** en tu navegador (`localStorage`): tu cuenta de Google y el modo invitado tienen progresos separados.
 
 ## Los 26 retos
