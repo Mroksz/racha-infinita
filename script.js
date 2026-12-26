@@ -1657,14 +1657,18 @@ function googleAuthErrorMessage(err) {
       return "⚠️ Esa cuenta de Google está deshabilitada. Prueba con otra o entra como invitado.";
     case "auth/too-many-requests":
       return "⚠️ Demasiados intentos seguidos. Espera un momento y vuelve a intentarlo.";
-    default:
-      return "⚠️ No se pudo iniciar sesión con Google. Inténtalo de nuevo o entra como invitado.";
+    default: {
+      const code = err && err.code ? String(err.code) : "sin-código";
+      return `⚠️ No se pudo iniciar sesión con Google (${code}). Inténtalo de nuevo o entra como invitado.`;
+    }
   }
 }
-const shouldRedirectAfterPopupError = (err) => !!err && [
-  "auth/popup-blocked",
-  "auth/operation-not-supported-in-this-environment",
-  "auth/web-storage-unsupported"
+// Si el popup falla por lo que sea (bloqueado, dominio/OAuth aún propagando,
+// entorno no soportado…) se cae a redirect automáticamente. Solo NO se
+// redirige si el propio usuario cerró/canceló la ventana de Google.
+const shouldRedirectAfterPopupError = (err) => !!err && ![
+  "auth/popup-closed-by-user",
+  "auth/cancelled-popup-request"
 ].includes(err.code);
 function setGoogleLoginBusy(busy) {
   googleLoginBusy = busy;
@@ -1722,8 +1726,9 @@ async function startGoogleLogin() {
       adoptGoogleUser(user);
     } catch (err) {
       if (shouldRedirectAfterPopupError(err)) {
-        console.warn("[Racha] popup de Google bloqueado, usando redirect", err);
-        msg.textContent = googleAuthErrorMessage(err);
+        console.warn("[Racha] popup de Google falló, usando redirect", err);
+        msg.textContent = "Te redirigimos a Google…";
+        if (access === "google") toast("Te redirigimos a Google…");
         await fb.authMod.signInWithRedirect(fb.auth, provider);
         return; // la página se va a Google; al volver lo recoge checkRedirectResult
       }
