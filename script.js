@@ -1284,6 +1284,7 @@ const MENU_PANELS = ["home","profile","top","manual","admin"];
 function showPanel(tab) {
   document.querySelectorAll(".menu-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   MENU_PANELS.forEach((t) => $("panel-" + t).classList.toggle("hidden", t !== tab));
+  if (tab !== "top") stopTopFallback(); // el respaldo del Top solo corre abierto
 }
 function renderProfileBanner() {
   const wrap = $("profileBanner"), img = $("profileBannerImg");
@@ -1348,6 +1349,7 @@ function setAccess(next, nextProfile = null, saveOutgoing = true) {
   store.set("access", access);
   if (profile) store.set("profile", profile); else store.remove("profile");
   loadProgress(); // choose = ceros; google/invitado = solo su propio progreso
+  if (!isAdmin()) { topLiveUsRows = null; leaderboardCache = null; }
   closePlayerCard({ save:false }); closeAdminDetail();
   if (!isAdmin()) clearAdminData();
   renderStart(); hud();
@@ -1953,6 +1955,11 @@ async function resolveFirebaseUser() {
   return { fb, user };
 }
 let leaderboardCache = null, leaderboardToken = 0;
+// Últimas filas conocidas de cada fuente del Top: leaderboard (pública) y
+// users con progress.best>0 (solo legible por el admin; para los demás
+// jugadores las reglas lo niegan y el Top degrada a leaderboard).
+let topLiveLbRows = null, topLiveUsRows = null;
+let topLiveFailed = false, topFallbackTimer = null;
 let selectedPlayerKey = null;
 let openPlayerPaletteFor = null; // fila/tarjeta con la paleta de reacciones abierta
 const PLAYER_REACTIONS = ["❤️","🔥","👏","😂","😮","😢","😡","👍","👎","🎉","💯","🤯","🫡","👀"];
@@ -2000,26 +2007,46 @@ function clearSyncError() {
   syncNotice = ""; syncRetryCount = 0; clearTimeout(syncRetryTimer);
   if (had && !$("panel-top").classList.contains("hidden")) renderLeaderboard();
 }
-// Fusiona dos filas del mismo jugador: manda la marca mayor y se conservan
-// foto/banner/nombre de la fila más completa. (Faltaba esta función: al
-// fusionar tu fila con la de la nube tronaba toda la tabla.)
+// Timestamp de Firestore / número / Date -> ms (0 si no hay).
+function topTs(v) {
+  if (!v) return 0;
+  if (typeof v === "number") return v;
+  if (v instanceof Date) return v.getTime();
+  if (typeof v.toDate === "function") { try { return v.toDate().getTime(); } catch { return 0; } }
+  if (v.seconds) return v.seconds * 1000;
+  const parsed = Date.parse(v);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+// Fusiona dos filas del mismo jugador: manda la marca mayor, y
+// nombre/foto/banner salen de la copia MÁS RECIENTE (updatedAt), para que
+// una fila local vieja no tape lo que la nube ya actualizó en otro
+// dispositivo. El uid preferido es el de leaderboard (ahí viven las
+// reacciones); si no hay fila leaderboard, el de users.
 function mergeRow(a, b) {
   const hi = (Number(b.best) || 0) > (Number(a.best) || 0) ? b : a;
   const lo = hi === a ? b : a;
+  const fresh = topTs(b.updatedAt) > topTs(a.updatedAt) ? b : a;
+  const stale = fresh === a ? b : a;
   return { ...lo, ...hi,
-    uid: hi.uid || lo.uid || null,
-    name: hi.name || lo.name || "",
-    displayName: hi.displayName || lo.displayName || "",
-    photo: hi.photo || lo.photo || "",
-    photoMeta: hi.photoMeta || lo.photoMeta || null,
-    banner: hi.banner || lo.banner || "",
-    bannerMeta: hi.bannerMeta || lo.bannerMeta || null,
+    uid: (a.hasLeaderboard && a.uid) || (b.hasLeaderboard && b.uid) ||
+      hi.uid || lo.uid || null,
+    hasLeaderboard: !!(a.hasLeaderboard || b.hasLeaderboard),
+    name: fresh.name || stale.name || "",
+    displayName: fresh.displayName || stale.displayName || "",
+    guestName: fresh.guestName || stale.guestName || "",
+    accountType: fresh.accountType || stale.accountType || "",
+    emailHash: a.emailHash || b.emailHash || "",
+    photo: fresh.photo || stale.photo || "",
+    photoMeta: fresh.photoMeta || stale.photoMeta || null,
+    banner: fresh.banner || stale.banner || "",
+    bannerMeta: fresh.bannerMeta || stale.bannerMeta || null,
     best: Math.max(Number(a.best) || 0, Number(b.best) || 0),
     streak: Math.max(Number(a.streak) || 0, Number(b.streak) || 0),
     level: Math.max(Number(a.level) || 0, Number(b.level) || 0),
     games: Math.max(Number(a.games) || 0, Number(b.games) || 0),
     coins: Math.max(Number(a.coins) || 0, Number(b.coins) || 0),
-    lastPlayed: Math.max(Number(a.lastPlayed) || 0, Number(b.lastPlayed) || 0) || null,
+    lastPlayed: Math.max(topTs(a.lastPlayed), topTs(b.lastPlayed)) || null,
+    updatedAt: Math.max(topTs(a.updatedAt), topTs(b.updatedAt)) || null,
     reactions: { ...((lo.reactions && typeof lo.reactions === "object") ? lo.reactions : {}),
       ...((hi.reactions && typeof hi.reactions === "object") ? hi.reactions : {}) },
     isMe: !!(a.isMe || b.isMe) };
@@ -2091,7 +2118,10 @@ function paintLeaderboardRows() {
   const box = $("leaderboard");
   if (!box || !leaderboardCache) return;
   box.innerHTML = `${syncNoticeHtml()}` + (leaderboardCache.length
-    ? `<ol class="top-list">` + leaderboardCache.map((r, i) => topRowHtml(r, i)).join("") + `</ol>`
+    ? `<ol class="top-list">` + leaderboardCache.map((r, i) => {
+        const rank = r._rank || i + 1; // tu fila conserva su lugar real
+        return topRowHtml(r, i, ["🥇","🥈","🥉"][rank - 1] || rank + ".");
+      }).join("") + `</ol>`
     : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
   bindTopRows(box);
   if (selectedPlayerKey) {
@@ -2104,7 +2134,9 @@ async function togglePlayerReaction(key, emoji) {
   if (!PLAYER_REACTIONS.includes(emoji)) return;
   const row = (leaderboardCache || []).find(r => playerKeyOf(r) === key);
   if (!row) return;
-  if (!row.uid) { toast("⚠️ Esa marca aún no está en la nube para reaccionar."); return; }
+  if (!row.uid || row.hasLeaderboard === false) {
+    toast("⚠️ Ese jugador aún no tiene fila en la nube para reaccionar."); return;
+  }
   if (!canComment()) {
     toast("⚠️ Entra con Google o como invitado con nombre para reaccionar.");
     showPanel("profile");
@@ -2157,80 +2189,153 @@ function restValue(v) {
   if ("arrayValue" in v) return (v.arrayValue?.values || []).map(restValue);
   return null;
 }
-async function fetchLeaderboardSdk() {
+async function fetchLeaderboardSdk(forceFresh = false) {
   const fb = await firebaseReady();
   if (!fb) throw new Error("Firebase no disponible");
   // Colección completa (hasta 100) SIN orderBy: orderBy("best") excluiría
   // documentos sin campo best. Se ordena en el cliente, mayor a menor.
   const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
     fb.fsMod.limit(100));
-  const snap = await fb.fsMod.getDocs(q);
-  return snap.docs.map((d) => ({ ...d.data(), uid:d.id }));
+  // forceFresh («↻ Actualizar» / respaldo): lectura directo del servidor,
+  // sin la caché local de Firestore.
+  const snap = (forceFresh && typeof fb.fsMod.getDocsFromServer === "function")
+    ? await fb.fsMod.getDocsFromServer(q)
+    : await fb.fsMod.getDocs(q);
+  return snap.docs.map((d) => ({ ...d.data(), uid:d.id, hasLeaderboard:true }));
+}
+// users/{uid} -> fila del Top, solo si ya sumó puntos (progress.best>0):
+// hay jugadores registrados cuyo progreso subió a users pero que aún no
+// tienen fila leaderboard (o la tienen con una marca menor); sin esto el
+// admin los veía en su lista pero no en el Top.
+function userDocToTopRow(uid, us) {
+  const prog = (us && us.progress) || {};
+  const best = Number(prog.best) || 0;
+  if (!us || best <= 0) return null;
+  return {
+    uid, hasLeaderboard: false,
+    name: us.displayName || us.name || us.guestName || "Jugador",
+    displayName: us.displayName || "",
+    guestName: us.guestName || "",
+    accountType: us.accountType || (us.emailHash ? "google" : "guest"),
+    emailHash: us.emailHash || "",
+    photo: us.customPhoto || us.photo || "",
+    photoMeta: us.photoMeta || null,
+    banner: us.banner || "",
+    bannerMeta: us.bannerMeta || null,
+    best,
+    streak: Number(prog.bestStreak) || 0,
+    level: Math.max(1, Number(prog.bestLevel) || 1),
+    games: Number(prog.games) || 0,
+    coins: Number(prog.coins) || 0,
+    lastPlayed: topTs(prog.lastPlayed) || null,
+    updatedAt: topTs(us.updatedAt) || Number(prog.updatedAt) || null,
+    reactions: {}
+  };
+}
+// Solo el admin puede leer users completo (reglas Firestore); para
+// cualquier otro jugador ni se intenta y el Top usa solo leaderboard.
+async function fetchUsersTopRows(forceFresh = false) {
+  const fb = await firebaseReady();
+  if (!fb) throw new Error("Firebase no disponible");
+  const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "users"),
+    fb.fsMod.limit(200));
+  const snap = (forceFresh && typeof fb.fsMod.getDocsFromServer === "function")
+    ? await fb.fsMod.getDocsFromServer(q)
+    : await fb.fsMod.getDocs(q);
+  return snap.docs.map((d) => userDocToTopRow(d.id, d.data())).filter(Boolean);
 }
 // Respaldo: leaderboard es lectura pública, se puede leer por REST sin sesión.
 async function fetchLeaderboardRest() {
   const projectId = window.RACHA_FIREBASE_CONFIG?.projectId || "racha-infinita";
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
     `/databases/(default)/documents/leaderboard?pageSize=100`;
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  const res = await fetch(url, { cache: "no-store",
+    headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`REST leaderboard ${res.status}`);
   const data = await res.json();
   return (data.documents || []).map((doc) => {
-    const row = { uid: decodeURIComponent(String(doc.name || "").split("/").pop() || "") };
+    const row = { uid: decodeURIComponent(String(doc.name || "").split("/").pop() || ""),
+      hasLeaderboard: true };
     for (const [k, v] of Object.entries(doc.fields || {})) row[k] = restValue(v);
     return row;
   });
 }
-// SDK primero; si falla, REST público; si ambos fallan, un reintento completo.
-async function fetchLeaderboardRows() {
+// Filas del Top = leaderboard + (solo admin) users con progress.best>0,
+// fusionadas después por identidad en applyLeaderboardRows. SDK primero;
+// si falla, REST público; si ambos fallan, un reintento completo. Que
+// users falle (sin sesión admin restaurada) no tumba la tabla: se usa la
+// última copia conocida de users, si la hay.
+async function fetchTopRows(forceFresh = false) {
   const attempt = async () => {
-    try { return await fetchLeaderboardSdk(); }
+    let lb;
+    try { lb = await fetchLeaderboardSdk(forceFresh); }
     catch (err) {
       console.warn("[Racha] leaderboard SDK, probando REST", err);
-      return fetchLeaderboardRest();
+      lb = await fetchLeaderboardRest();
     }
+    topLiveLbRows = lb;
+    let us = [];
+    if (isAdmin()) {
+      try { us = await fetchUsersTopRows(forceFresh); topLiveUsRows = us; }
+      catch (err) {
+        console.warn("[Racha] users para el Top (solo admin)", err);
+        us = topLiveUsRows || [];
+      }
+    } else {
+      topLiveUsRows = null; // sin admin no hay users ajenos que fusionar
+    }
+    return [...lb, ...us];
   };
   try { return await attempt(); }
   catch (err) {
-    console.warn("[Racha] leaderboard falló, reintentando una vez", err);
+    console.warn("[Racha] Top falló, reintentando una vez", err);
     await new Promise((r) => setTimeout(r, 1200));
     return attempt();
   }
 }
-const localTopRow = () => access !== "choose" && S.best > 0
+// Tu fila siempre entra al Top (aunque aún tengas 0 puntos), en su
+// posición real tras ordenar; nunca arriba por defecto.
+const localTopRow = () => access !== "choose"
   ? { uid: storedCloudUid(), isMe:true, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
       banner: customBanner, bannerMeta: customBannerMeta,
       guestName: access === "guest" ? guestName : "",
       accountType: access === "google" ? "google" : "guest",
       best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
-      lastPlayed:store.get(pkey("lastPlayed"), null) } : null;
+      lastPlayed:store.get(pkey("lastPlayed"), null),
+      updatedAt:store.get(pkey("updatedAt"), 0) || null } : null;
 const normIdentity = (v) => String(v || "")
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
   .trim().toLowerCase().replace(/\s+/g, " ");
-// Procesa filas de la nube: sin duplicados, sin mezclar cuentas y orden
+// Procesa filas de la nube (leaderboard + users con puntos, cuando el
+// admin puede leerlos): sin duplicados, sin mezclar cuentas y orden
 // estricto mayor→menor. Se colapsa solo la MISMA identidad: mismo uid,
-// uids anónimos conocidos del mismo invitado, o mismo guestName entre
-// invitados (uids anónimos viejos). Dos cuentas Google con el mismo
-// nombre visible NO se fusionan: son personas distintas.
+// misma cuenta Google (emailHash), uids anónimos conocidos del mismo
+// invitado, o mismo guestName entre invitados (uids anónimos viejos).
+// Dos cuentas distintas con el mismo nombre visible NO se fusionan ni se
+// ocultan: son personas distintas.
 function applyLeaderboardRows(fetched, { paint = true } = {}) {
   const localRow = localTopRow();
   let rows = (fetched || [])
-    // Solo se filtran filas sin nombre Y sin puntos; todos los que ya
-    // sumaron puntos aparecen en el top.
-    .filter((r) => String(r.name || "").trim() || (Number(r.best) || 0) > 0);
+    // En el Top aparecen todos los que ya sumaron puntos, tengan fila
+    // leaderboard o solo progreso en users. Las filas en 0 (p. ej. marca
+    // reiniciada por el admin) no ocupan lugar; la tuya entra aparte.
+    .filter((r) => (Number(r.best) || 0) > 0)
+    .map((r) => ({ ...r, name: String(r.name || "").trim() || r.guestName || "Jugador" }));
   const known = new Set(knownGuestUids());
   const sameGuest = (a, b) => {
     const ga = normIdentity(a.guestName), gb = normIdentity(b.guestName);
     return !!ga && ga === gb &&
       a.accountType !== "google" && b.accountType !== "google";
   };
+  const sameIdentity = (a, b) =>
+    (a.uid && b.uid && a.uid === b.uid) ||
+    (a.emailHash && b.emailHash && a.emailHash === b.emailHash) ||
+    (known.has(a.uid) && known.has(b.uid)) ||
+    sameGuest(a, b);
   const deduped = [];
   for (const r of rows) {
     r.best = Number(r.best) || 0;
-    const idx = deduped.findIndex(x =>
-      (r.uid && x.uid === r.uid) ||
-      (known.has(r.uid) && known.has(x.uid)) ||
-      sameGuest(x, r));
+    const idx = deduped.findIndex(x => sameIdentity(x, r));
     if (idx >= 0) deduped[idx] = mergeRow(deduped[idx], r);
     else deduped.push(r);
   }
@@ -2242,10 +2347,17 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
     const ownIdx = rows.findIndex(r => isOwnRow(r) || sameGuest(r, localRow));
     if (ownIdx >= 0) {
       const cloud = rows[ownIdx];
+      // Si la nube es más reciente que tu copia local (otro dispositivo),
+      // manda su nombre/foto/banner; tu copia vieja no los tapa. La marca
+      // siempre es la mayor de las dos.
+      const cloudFresher = topTs(cloud.updatedAt) > topTs(localRow.updatedAt);
       rows[ownIdx] = mergeRow(cloud, { ...localRow, uid: cloud.uid || localRow.uid,
-        name: displayName(),
-        photo: localRow.photo || cloud.photo || "",
-        banner: localRow.banner || cloud.banner || "",
+        name: cloudFresher ? (cloud.name || displayName()) : displayName(),
+        photo: cloudFresher ? (cloud.photo || localRow.photo || "")
+          : (localRow.photo || cloud.photo || ""),
+        banner: cloudFresher ? (cloud.banner || localRow.banner || "")
+          : (localRow.banner || cloud.banner || ""),
+        updatedAt: cloudFresher ? cloud.updatedAt : localRow.updatedAt,
         coins: S.coins });
       rows[ownIdx].isMe = true;
       if (rows[ownIdx].best > S.best) { // la nube traía una marca mayor: se adopta
@@ -2259,9 +2371,13 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
   // Orden estricto de mayor a menor puntos siempre; empates por última
   // partida y nombre para que la tabla no baile entre cargas.
   rows.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0) ||
-    (Number(b.lastPlayed)||0) - (Number(a.lastPlayed)||0) ||
+    topTs(b.lastPlayed) - topTs(a.lastPlayed) ||
     String(a.name||"").localeCompare(String(b.name||"")));
+  rows.forEach((r, i) => { r._rank = i + 1; });
   leaderboardCache = rows.slice(0, 100);
+  // Tu fila aparece siempre, aunque quede fuera de los primeros 100.
+  const ownRow = rows.find((r) => r.isMe);
+  if (ownRow && !leaderboardCache.includes(ownRow)) leaderboardCache.push(ownRow);
   if (paint) {
     // Si estás escribiendo un comentario en una tarjeta abierta, no se
     // repinta encima: la caché ya quedó actualizada y se pinta al salir.
@@ -2272,39 +2388,83 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
   }
   return leaderboardCache;
 }
-// Top en vivo: en cuanto cualquier jugador suma puntos y su fila se crea
-// o actualiza en leaderboard, la tabla abierta se refresca sola.
-let leaderboardLiveUnsub = null, leaderboardLiveStarting = false;
+// Top en vivo: en cuanto cualquier jugador suma puntos (fila leaderboard
+// o progreso en users, visible para el admin), la tabla abierta se
+// refresca sola. Si un snapshot falla, entra el respaldo: recarga fresca
+// cada 15 s mientras el Top siga abierto, reintentando la escucha.
+let topLiveLbUnsub = null, topLiveUsUnsub = null, leaderboardLiveStarting = false;
+function applyTopLive() {
+  applyLeaderboardRows([...(topLiveLbRows || []), ...(topLiveUsRows || [])], {
+    paint: !$("panel-top").classList.contains("hidden") });
+}
+function stopTopFallback() {
+  clearInterval(topFallbackTimer);
+  topFallbackTimer = null;
+}
+function ensureTopFallback() {
+  if (topFallbackTimer) return;
+  topFallbackTimer = setInterval(() => {
+    if ($("panel-top").classList.contains("hidden")) { stopTopFallback(); return; }
+    if (!topLiveFailed && topLiveLbUnsub) return; // el snapshot manda
+    startLeaderboardLive(); // reintenta la escucha en vivo
+    renderLeaderboard({ forceFresh: true }); // y recarga sin caché
+  }, 15000);
+}
 async function startLeaderboardLive() {
-  if (leaderboardLiveUnsub || leaderboardLiveStarting ||
-      !window.RACHA_FIREBASE_CONFIG) return;
+  if (leaderboardLiveStarting || !window.RACHA_FIREBASE_CONFIG) return;
+  if (topLiveLbUnsub && (isAdmin() ? topLiveUsUnsub : !topLiveUsUnsub)) return;
   leaderboardLiveStarting = true;
   try {
     const fb = await firebaseReady();
-    if (!fb || typeof fb.fsMod.onSnapshot !== "function") return;
-    const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
-      fb.fsMod.limit(100));
-    leaderboardLiveUnsub = fb.fsMod.onSnapshot(q, (snap) => {
-      leaderboardToken++; // invalida una carga fetch más vieja en curso
-      const rows = snap.docs.map((d) => {
-        let data;
-        try { data = d.data({ serverTimestamps: "estimate" }); }
-        catch { data = d.data(); }
-        return { ...data, uid: d.id };
+    if (!fb || typeof fb.fsMod.onSnapshot !== "function") {
+      topLiveFailed = true; ensureTopFallback(); return;
+    }
+    const snapData = (d) => {
+      try { return d.data({ serverTimestamps: "estimate" }); }
+      catch { return d.data(); }
+    };
+    if (!topLiveLbUnsub) {
+      const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
+        fb.fsMod.limit(100));
+      topLiveLbUnsub = fb.fsMod.onSnapshot(q, (snap) => {
+        leaderboardToken++; // invalida una carga fetch más vieja en curso
+        topLiveLbRows = snap.docs.map((d) =>
+          ({ ...snapData(d), uid: d.id, hasLeaderboard: true }));
+        topLiveFailed = false;
+        applyTopLive();
+      }, (err) => {
+        console.warn("[Racha] leaderboard onSnapshot", err);
+        topLiveLbUnsub = null; topLiveFailed = true; ensureTopFallback();
       });
-      applyLeaderboardRows(rows, {
-        paint: !$("panel-top").classList.contains("hidden") });
-    }, (err) => {
-      console.warn("[Racha] leaderboard onSnapshot", err);
-      leaderboardLiveUnsub = null; // se reintenta al volver a abrir el Top
-    });
+    }
+    if (isAdmin() && !topLiveUsUnsub) {
+      // Solo el admin puede escuchar users: así los jugadores que sumaron
+      // en users (aún sin fila leaderboard) aparecen en su Top en vivo.
+      const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "users"),
+        fb.fsMod.limit(200));
+      topLiveUsUnsub = fb.fsMod.onSnapshot(q, (snap) => {
+        leaderboardToken++;
+        topLiveUsRows = snap.docs
+          .map((d) => userDocToTopRow(d.id, snapData(d))).filter(Boolean);
+        topLiveFailed = false;
+        applyTopLive();
+      }, (err) => {
+        console.warn("[Racha] users onSnapshot (Top admin)", err);
+        topLiveUsUnsub = null; topLiveFailed = true; ensureTopFallback();
+      });
+    }
+    if (!isAdmin() && topLiveUsUnsub) {
+      try { topLiveUsUnsub(); } catch {}
+      topLiveUsUnsub = null; topLiveUsRows = null;
+    }
   } catch (err) {
     console.warn("[Racha] startLeaderboardLive", err);
+    topLiveFailed = true; ensureTopFallback();
   } finally {
     leaderboardLiveStarting = false;
   }
 }
-async function renderLeaderboard() {
+async function renderLeaderboard({ forceFresh = false } = {}) {
   const token = ++leaderboardToken;
   const box = $("leaderboard");
   const localRow = localTopRow();
@@ -2318,14 +2478,19 @@ async function renderLeaderboard() {
     return;
   }
   startLeaderboardLive();
+  ensureTopFallback(); // respaldo cada 15 s si el snapshot falla
   if (!leaderboardCache) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
-    const fetched = await fetchLeaderboardRows();
+    const fetched = await fetchTopRows(forceFresh);
     if (token !== leaderboardToken) return; // una carga más nueva ya ganó
     applyLeaderboardRows(fetched);
   } catch (err) {
     console.warn("[Racha] renderLeaderboard", err);
     if (token !== leaderboardToken) return;
+    if (leaderboardCache && leaderboardCache.length) {
+      paintLeaderboardRows(); // se conserva la última tabla buena
+      return;
+    }
     leaderboardCache = localRow ? [localRow] : [];
     box.innerHTML = `${syncNoticeHtml()}${localHtml}
       <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
@@ -3396,7 +3561,7 @@ $("refreshTop").addEventListener("click", async () => {
   btn.disabled = true; btn.classList.add("spinning"); btn.textContent = "↻ Actualizando…";
   try {
     if (access !== "choose") await syncLeaderboard({ render:false });
-    await renderLeaderboard();
+    await renderLeaderboard({ forceFresh: true }); // lectura fresca, sin caché
     toast("🌎 Top actualizado");
   } finally {
     btn.disabled = false; btn.classList.remove("spinning"); btn.textContent = "↻ Actualizar";
