@@ -60,8 +60,61 @@ function progressGet(k, d) {
   // Un invitado con nombre nuevo empieza en cero: no hereda marcas de otro.
   return access === "guest" && !guestName ? (store.get(k, d)) : d;
 }
-const displayName = () => access === "google" && profile
-  ? (profile.name || "Mi cuenta") : (guestName || "Invitado");
+/* Personalización por cuenta: nombre visible y foto propios. La identidad
+   interna NO cambia al renombrar: Google sigue siendo su correo y el
+   invitado sigue siendo su nombre de usuario original (guestName), así el
+   progreso, el uid en la nube y el historial quedan intactos. */
+let customName = "", customPhoto = "", customPhotoMeta = null, customUpdatedAt = 0;
+const cleanDisplayName = (raw) => String(raw || "").replace(/[<>]/g, "")
+  .replace(/\s+/g, " ").trim().slice(0, 24);
+const validDisplayName = (name) => name === "" || (name.length >= 2 && name.length <= 24);
+const cleanPhotoMeta = (meta) => {
+  if (!meta || typeof meta !== "object") return null;
+  const num = (v, d) => Number.isFinite(Number(v)) ? Number(v) : d;
+  return { tx: clamp(num(meta.tx, 0), -1, 1), ty: clamp(num(meta.ty, 0), -1, 1),
+           zoom: clamp(num(meta.zoom, 1), 1, 3) };
+};
+function loadCustomization() {
+  if (access === "choose") {
+    customName = ""; customPhoto = ""; customPhotoMeta = null; customUpdatedAt = 0;
+    return;
+  }
+  customName = cleanDisplayName(store.get(pkey("displayName"), ""));
+  customPhoto = store.get(pkey("customPhoto"), "") || "";
+  customPhotoMeta = cleanPhotoMeta(store.get(pkey("photoMeta"), null));
+  customUpdatedAt = Number(store.get(pkey("customUpdatedAt"), 0)) || 0;
+}
+function persistCustomization() {
+  if (access === "choose") return;
+  progressSet("displayName", customName);
+  progressSet("customPhoto", customPhoto);
+  progressSet("photoMeta", customPhotoMeta);
+  progressSet("customUpdatedAt", customUpdatedAt);
+}
+// Adopta nombre/foto de la nube solo si son más recientes que los locales
+// (incluye el caso de haberlos quitado en otro dispositivo).
+function adoptCloudCustomization(data) {
+  if (!data || access === "choose") return false;
+  const cloudAt = Number(data.customUpdatedAt) || 0;
+  if (cloudAt <= customUpdatedAt) return false;
+  customName = cleanDisplayName(data.displayName || "");
+  customPhoto = typeof data.customPhoto === "string" ? data.customPhoto : "";
+  customPhotoMeta = cleanPhotoMeta(data.photoMeta);
+  customUpdatedAt = cloudAt;
+  persistCustomization();
+  return true;
+}
+const displayName = () => customName || (access === "google" && profile
+  ? (profile.name || "Mi cuenta") : (guestName || "Invitado"));
+const profilePhotoUrl = () => customPhoto ||
+  (access === "google" && profile ? (profile.picture || "") : "");
+const photoMetaStyle = (meta) => {
+  const m = cleanPhotoMeta(meta);
+  return m ? ` style="transform:translate(${(m.tx * 100).toFixed(2)}%,${(m.ty * 100).toFixed(2)}%) scale(${m.zoom})"` : "";
+};
+const avatarHtml = (photo, meta) => photo
+  ? `<span class="avatar-wrap"><img src="${esc(photo)}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(meta)}></span>`
+  : `<span class="avatar-fallback">👤</span>`;
 const storedCloudUid = () => access === "choose" ? null : store.get("cloudUid-" + accountId(), null);
 function knownGuestUids() {
   if (access !== "guest") return [];
@@ -133,6 +186,7 @@ function scheduleCloudSync() {
   }, 2500);
 }
 function loadProgress() {
+  loadCustomization();
   S.coins = progressGet("coins", 0); S.best = progressGet("best", 0);
   S.bestStreak = progressGet("bestStreak", 0);
   S.bestLevel = progressGet("bestLevel", 1); S.games = progressGet("games", 0);
@@ -1167,26 +1221,26 @@ function renderAuth() {
   $("startBtn").disabled = access === "choose";
   $("startBtn").textContent = access === "choose" ? "Elige cómo entrar 👆"
     : ($("startBtn").textContent.includes("Otra vez") ? "🔁 Otra vez" : "▶ Jugar");
+  const photoUrl = access === "choose" ? "" : profilePhotoUrl();
+  const photoImg = $("profilePhoto");
+  if (photoUrl) { photoImg.src = photoUrl; photoImg.style.display = ""; }
+  else { photoImg.removeAttribute("src"); photoImg.style.display = "none"; }
+  photoImg.style.transform = customPhoto && customPhotoMeta
+    ? `translate(${customPhotoMeta.tx * 100}%,${customPhotoMeta.ty * 100}%) scale(${customPhotoMeta.zoom})` : "";
+  $("profilePhotoFallback").style.display = photoUrl ? "none" : "";
   if (access === "google" && profile) {
-    $("profilePhoto").src = profile.picture || "";
-    $("profilePhoto").style.display = profile.picture ? "" : "none";
-    $("profileName").textContent = (profile.name || "Mi cuenta") + (isAdmin() ? " 🛡️ Admin" : "");
+    $("profileName").textContent = displayName() + (isAdmin() ? " 🛡️ Admin" : "");
   } else {
     // Nada del usuario anterior queda visible al cerrar sesión / cambiar de cuenta.
-    $("profilePhoto").removeAttribute("src"); $("profilePhoto").style.display = "none";
     $("profileName").textContent = "";
   }
+  renderCustomize();
   $("adminTab").classList.toggle("hidden", !isAdmin());
   if (!isAdmin()) {
     clearAdminData();
     if (!$("panel-admin").classList.contains("hidden")) showPanel(access === "choose" ? "profile" : "home");
   }
-  if (access === "guest") {
-    $("guestNameLabel").textContent = guestName || "Invitado";
-    $("guestNameEdit").value = guestName || "";
-  } else {
-    $("guestNameLabel").textContent = "Invitado"; $("guestNameEdit").value = "";
-  }
+  $("guestNameLabel").textContent = access === "guest" ? displayName() : "Invitado";
   $("googleReconnectBtn").classList.toggle("hidden",
     !(access === "google" && googleNeedsReconnect));
   if (access === "choose") {
@@ -1238,7 +1292,6 @@ function enterGuest(name) {
   loadCloudProgress().then(() => { if (epoch === accountEpoch) syncLeaderboard(); });
 }
 $("guestBtn").addEventListener("click", () => enterGuest($("guestNameInput").value));
-$("guestNameSave").addEventListener("click", () => { enterGuest($("guestNameEdit").value); toast("✅ Nombre guardado: " + (guestName || "Invitado")); });
 $("guestLoginBtn").addEventListener("click", () => { saveProgress(false); setAccess("choose", null, false); });
 $("signOutBtn").addEventListener("click", async () => {
   const epoch = accountEpoch;
@@ -1249,6 +1302,199 @@ $("signOutBtn").addEventListener("click", async () => {
   setAccess("choose", null, false);
   toast("Sesión cerrada");
 });
+/* ---------- Personalización: nombre visible y foto/GIF ---------- */
+const GIF_ANIMATED_MAX = 250 * 1024;   // GIF animado conservado tal cual
+const PHOTO_FILE_MAX = 12 * 1024 * 1024;
+function renderCustomize() {
+  const box = $("customizeBox");
+  if (!box) return;
+  box.classList.toggle("hidden", access === "choose");
+  if (access === "choose") { closePhotoEditor(); return; }
+  const url = profilePhotoUrl();
+  const img = $("customPhotoPreview");
+  if (url) { img.src = url; img.style.display = ""; } else {
+    img.removeAttribute("src"); img.style.display = "none";
+  }
+  img.style.transform = customPhoto && customPhotoMeta
+    ? `translate(${customPhotoMeta.tx * 100}%,${customPhotoMeta.ty * 100}%) scale(${customPhotoMeta.zoom})` : "";
+  $("customPhotoFallback").style.display = url ? "none" : "";
+  $("photoRemoveBtn").classList.toggle("hidden", !customPhoto);
+  const input = $("displayNameInput");
+  if (document.activeElement !== input) input.value = customName;
+}
+function saveCustomization(message) {
+  customUpdatedAt = Date.now();
+  persistCustomization();
+  renderStart(); hud();
+  if (message) { $("customMsg").textContent = message; toast(message); }
+  syncLeaderboard(); // el Top/Admin se actualizan con nombre y foto nuevos
+}
+$("displayNameSave").addEventListener("click", () => {
+  if (access === "choose") return;
+  const name = cleanDisplayName($("displayNameInput").value);
+  if (!validDisplayName(name)) {
+    $("customMsg").textContent = "⚠️ El nombre debe tener entre 2 y 24 caracteres.";
+    return;
+  }
+  customName = name;
+  saveCustomization(name ? "✅ Nombre guardado: " + name : "✅ Nombre original restablecido");
+});
+$("displayNameInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("displayNameSave").click(); }
+});
+$("photoRemoveBtn").addEventListener("click", () => {
+  if (access === "choose" || !customPhoto) return;
+  customPhoto = ""; customPhotoMeta = null;
+  saveCustomization(access === "google"
+    ? "✅ Foto quitada: vuelves a tu foto de Google" : "✅ Foto quitada");
+});
+
+/* Editor de ajuste: arrastra para mover, zoom con slider o pinza.
+   Foto fija -> canvas 256x256 comprimido. GIF chico -> se conserva
+   animado y el encuadre viaja como photoMeta {tx, ty, zoom}. */
+let crop = null; // {src, natW, natH, zoom, ox, oy, isGif, keepAnimated}
+const CROP_STAGE = 220;
+function cropOverflow() {
+  if (!crop) return { x: 0, y: 0 };
+  const scale0 = CROP_STAGE / Math.min(crop.natW, crop.natH);
+  return {
+    x: Math.max(0, (crop.natW * scale0 * crop.zoom - CROP_STAGE) / 2),
+    y: Math.max(0, (crop.natH * scale0 * crop.zoom - CROP_STAGE) / 2)
+  };
+}
+function drawCrop() {
+  if (!crop) return;
+  const max = cropOverflow();
+  crop.ox = clamp(crop.ox, -max.x, max.x);
+  crop.oy = clamp(crop.oy, -max.y, max.y);
+  const k = ($("cropStage").clientWidth || CROP_STAGE) / CROP_STAGE;
+  $("cropImg").style.transform =
+    `translate(${crop.ox * k}px,${crop.oy * k}px) scale(${crop.zoom})`;
+  $("cropZoom").value = crop.zoom;
+}
+function closePhotoEditor() {
+  crop = null;
+  const editor = $("photoEditor");
+  if (editor) editor.classList.add("hidden");
+  const file = $("photoFile");
+  if (file) file.value = "";
+}
+$("photoUploadBtn").addEventListener("click", () => {
+  if (access !== "choose") $("photoFile").click();
+});
+$("photoFile").addEventListener("change", () => {
+  const file = $("photoFile").files && $("photoFile").files[0];
+  if (!file) return;
+  if (!/^image\//.test(file.type)) {
+    $("customMsg").textContent = "⚠️ Elige una imagen o un GIF.";
+    return;
+  }
+  if (file.size > PHOTO_FILE_MAX) {
+    $("customMsg").textContent = "⚠️ La imagen pesa demasiado (máx. 12 MB).";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onerror = () => { $("customMsg").textContent = "⚠️ No se pudo leer la imagen."; };
+  reader.onload = () => {
+    const src = String(reader.result || "");
+    const img = new Image();
+    img.onerror = () => { $("customMsg").textContent = "⚠️ Esa imagen no se pudo abrir."; };
+    img.onload = () => {
+      const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
+      crop = { src, natW: img.naturalWidth || 1, natH: img.naturalHeight || 1,
+        zoom: 1, ox: 0, oy: 0, isGif,
+        keepAnimated: isGif && file.size <= GIF_ANIMATED_MAX };
+      $("cropImg").src = src;
+      $("photoEditor").classList.remove("hidden");
+      $("cropNote").textContent = crop.keepAnimated
+        ? "🎞️ GIF animado: se conserva el movimiento y tu encuadre. Arrastra y usa el zoom o pinza."
+        : isGif
+          ? "⚠️ Ese GIF pesa más de 250 KB: al recortarlo quedará como foto fija. Arrastra y usa el zoom o pinza."
+          : "Arrastra la foto para encuadrarla y usa el zoom (o pinza con dos dedos).";
+      $("customMsg").textContent = "";
+      drawCrop();
+      $("photoEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    img.src = src;
+  };
+  reader.readAsDataURL(file);
+});
+$("cropZoom").addEventListener("input", () => {
+  if (!crop) return;
+  crop.zoom = clamp(Number($("cropZoom").value) || 1, 1, 3);
+  drawCrop();
+});
+$("cropCancel").addEventListener("click", closePhotoEditor);
+(() => {
+  const stage = $("cropStage");
+  const pointers = new Map();
+  let lastPinch = 0;
+  stage.addEventListener("pointerdown", (e) => {
+    if (!crop) return;
+    stage.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    lastPinch = 0;
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (!crop || !pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (lastPinch > 0 && dist > 0)
+        crop.zoom = clamp(crop.zoom * (dist / lastPinch), 1, 3);
+      lastPinch = dist;
+    } else if (pointers.size === 1) {
+      const k = CROP_STAGE / ($("cropStage").clientWidth || CROP_STAGE);
+      crop.ox += (e.clientX - prev.x) * k;
+      crop.oy += (e.clientY - prev.y) * k;
+    }
+    drawCrop();
+  });
+  const end = (e) => { pointers.delete(e.pointerId); lastPinch = 0; };
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+})();
+function croppedPhotoDataUrl() {
+  // Recorta el cuadrado visible a 256x256 y comprime hasta ~60 KB.
+  const scale0 = CROP_STAGE / Math.min(crop.natW, crop.natH);
+  const k = scale0 * crop.zoom;
+  const size = CROP_STAGE / k;
+  const sx = (crop.natW - size) / 2 - crop.ox / k;
+  const sy = (crop.natH - size) / 2 - crop.oy / k;
+  const img = $("cropImg");
+  for (const [dim, quality] of [[256, .82], [256, .65], [192, .7], [160, .6], [128, .55]]) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = dim;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#191927"; ctx.fillRect(0, 0, dim, dim);
+    ctx.drawImage(img, sx, sy, size, size, 0, 0, dim, dim);
+    let url = canvas.toDataURL("image/webp", quality);
+    if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", quality);
+    if (url.length <= 82000) return url; // ~60 KB de imagen
+    if (dim === 128) return url;
+  }
+}
+$("cropSave").addEventListener("click", () => {
+  if (!crop || access === "choose") return;
+  try {
+    if (crop.keepAnimated) {
+      customPhoto = crop.src;
+      customPhotoMeta = { tx: crop.ox / CROP_STAGE, ty: crop.oy / CROP_STAGE, zoom: crop.zoom };
+    } else {
+      customPhoto = croppedPhotoDataUrl();
+      customPhotoMeta = null;
+    }
+  } catch (err) {
+    console.warn("[Racha] guardar foto", err);
+    $("customMsg").textContent = "⚠️ No se pudo procesar la foto. Prueba con otra imagen.";
+    return;
+  }
+  closePhotoEditor();
+  saveCustomization("✅ Foto de perfil guardada");
+});
+
 /* ---------- Login con Google vía Firebase Auth (respawn-6c32d) ----------
    Popup primero; si el navegador lo bloquea (típico en iOS Safari cuando el
    gesto se pierde cargando módulos), se cae a redirect y al volver se recoge
@@ -1515,12 +1761,12 @@ async function renderLeaderboard() {
   const token = ++leaderboardToken;
   const box = $("leaderboard");
   const localRow = access !== "choose" && S.best > 0
-    ? { uid: storedCloudUid(), isMe:true, name: displayName(), photo: access === "google" && profile ? profile.picture : "",
+    ? { uid: storedCloudUid(), isMe:true, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
         best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
         lastPlayed:store.get(pkey("lastPlayed"), null) } : null;
   const localHtml = localRow
     ? `<ol class="top-list"><li class="top-row me" data-key="${esc(playerKeyOf(localRow))}"><em>🏆</em>` +
-      `${localRow.photo ? `<img src="${esc(localRow.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+      `${avatarHtml(localRow.photo, localRow.photoMeta)}` +
       `<span class="top-name">${esc(localRow.name)} (tú)</span><b>${localRow.best} pts</b></li></ol>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
     leaderboardCache = localRow ? [localRow] : [];
@@ -1557,6 +1803,7 @@ async function renderLeaderboard() {
         const cloud = rows[ownIdx];
         rows[ownIdx] = { ...cloud, isMe:true, name: displayName(),
           photo: localRow.photo || cloud.photo || "",
+          photoMeta: localRow.photo ? localRow.photoMeta : (cloud.photoMeta || null),
           best: Math.max(Number(cloud.best) || 0, S.best),
           streak: Math.max(Number(cloud.streak) || 0, S.bestStreak),
           level: Math.max(Number(cloud.level) || 1, S.bestLevel),
@@ -1577,7 +1824,7 @@ async function renderLeaderboard() {
     leaderboardCache = rows.slice(0, 100);
     box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}` + (leaderboardCache.length
       ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
-          `<li class="top-row${isOwnRow(r) ? " me" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${r.photo ? `<img src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+          `<li class="top-row${isOwnRow(r) ? " me" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${avatarHtml(r.photo, r.photoMeta)}` +
           `<span class="top-name">${esc(r.name || "Jugador")}${isOwnRow(r) ? " (tú)" : ""}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
     bindTopRows(box);
@@ -1620,7 +1867,7 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   }
   selectedPlayerKey = key;
   const own = isOwnRow(r);
-  const data = own ? { ...r, name: displayName(), best:S.best, streak:S.bestStreak,
+  const data = own ? { ...r, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta, best:S.best, streak:S.bestStreak,
     level:S.bestLevel, games:S.games, coins:S.coins,
     lastPlayed:store.get(pkey("lastPlayed"), null) } : r;
   const card = $("playerCard");
@@ -1632,7 +1879,7 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   card.dataset.own = own ? "1" : "0";
   card.innerHTML =
     `<button type="button" class="player-close" aria-label="Cerrar estadísticas">✕</button>` +
-    `<div class="player-head">${data.photo ? `<img src="${esc(data.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}<strong>${esc(data.name || "Jugador")}${own ? " (tú)" : ""}</strong></div>` +
+    `<div class="player-head">${avatarHtml(data.photo, data.photoMeta)}<strong>${esc(data.name || "Jugador")}${own ? " (tú)" : ""}</strong></div>` +
     `<div class="profile-stats">` +
     `<div><span>🏆 Récord</span><b>${Number(data.best) || 0} pts</b></div>` +
     `<div><span>🔥 Mejor racha</span><b>${Number(data.streak) || 0}</b></div>` +
@@ -1675,7 +1922,11 @@ async function loadCloudProgressNow({ notify = false } = {}) {
         String(data.email).toLowerCase() !== String(profile.email).toLowerCase()) return false;
     if (access === "guest" && data.guestName != null &&
         String(data.guestName).toLowerCase() !== guestName.toLowerCase()) return false;
-    if (!data.progress) return false;
+    const adoptedCustom = adoptCloudCustomization(data);
+    if (!data.progress) {
+      if (adoptedCustom) { renderStart(); hud(); }
+      return adoptedCustom;
+    }
     mergeCloudProgress(data.progress);
     renderStart(); hud();
     if (notify) toast("☁️ Progreso de tu cuenta cargado");
@@ -1734,6 +1985,9 @@ async function syncLeaderboardNow(options = {}) {
       mergeCloudProgress(userData.progress);
     }
     if (epoch !== accountEpoch) return false;
+    // Si otro dispositivo cambió nombre/foto hace poco, se adopta antes de
+    // subir para no pisarlo con la copia local vieja.
+    if (sameUser) adoptCloudCustomization(userData);
     const best = Math.max(S.best,
       sameLb ? Number(lbData?.best) || 0 : 0,
       sameUser ? Number(userData?.progress?.best) || 0 : 0);
@@ -1746,10 +2000,11 @@ async function syncLeaderboardNow(options = {}) {
     const snapshot = progressSnapshot();
     const accountType = access === "google" ? "google" : "guest";
     const name = displayName();
-    const photo = (access === "google" && profile?.picture) || user.photoURL || "";
+    const photo = profilePhotoUrl() || user.photoURL || "";
     if (best > 0) {
       await fb.fsMod.setDoc(lbRef, {
-        name, accountType, guestName: access === "guest" ? guestName : "", photo,
+        name, displayName: customName, photoMeta: customPhotoMeta,
+        accountType, guestName: access === "guest" ? guestName : "", photo,
         best, streak, level, games, lastPlayed: snapshot.lastPlayed,
         updatedAt: fb.fsMod.serverTimestamp()
       }, { merge: true });
@@ -1758,10 +2013,11 @@ async function syncLeaderboardNow(options = {}) {
     // Progreso completo en la nube por usuario (Google o invitado), aunque
     // aún no tenga récord: así el admin ve a todos los que ya jugaron.
     await fb.fsMod.setDoc(userRef, {
-      name, accountType,
+      name, displayName: customName, customPhoto, photoMeta: customPhotoMeta,
+      customUpdatedAt, accountType,
       email: access === "google" ? (profile?.email || user.email || "") : "",
       guestName: access === "guest" ? guestName : "",
-      photo: access === "google" ? (profile?.picture || "") : "",
+      photo,
       progress: snapshot,
       updatedAt: fb.fsMod.serverTimestamp()
     }, { merge: true });
@@ -1815,8 +2071,9 @@ function normalizePlayer(uid, lb, us) {
   const num = (...vals) => Math.max(0, ...vals.map(v => Number(v) || 0));
   return {
     uid,
-    name: (us && us.name) || (lb && lb.name) || "Jugador",
-    photo: (us && us.photo) || (lb && lb.photo) || "",
+    name: (us && (us.displayName || us.name)) || (lb && (lb.displayName || lb.name)) || "Jugador",
+    photo: (us && (us.customPhoto || us.photo)) || (lb && lb.photo) || "",
+    photoMeta: (us && us.photoMeta) || (lb && lb.photoMeta) || null,
     email: (us && us.email) || "",
     guestName: (us && us.guestName) || "",
     accountType: (us && us.accountType) || (lb && lb.accountType) ||
@@ -1888,7 +2145,7 @@ function drawAdminList() {
   $("adminNote").textContent = adminNote;
   $("adminList").innerHTML = rows.length ? rows.map(p =>
     `<button type="button" class="admin-row${p.uid === selectedAdminUid ? " selected" : ""}" data-uid="${esc(p.uid)}" aria-expanded="${p.uid === selectedAdminUid}">` +
-    (p.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`) +
+    avatarHtml(p.photo, p.photoMeta) +
     `<span class="admin-meta"><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️" : ""}</strong>` +
     `<small>${p.accountType === "google" ? "🔵 Google" : "👤 Invitado"} · 🎮 ${p.games} · Nv. máx. ${p.level}` +
     `${p.coins != null ? ` · 🪙 ${p.coins}` : ""} · 🕐 ${fmtDate(p.lastPlayed || p.updatedAt)}</small></span>` +
@@ -1908,7 +2165,7 @@ function showAdminDetail(p) {
   const card = $("adminDetail");
   card.innerHTML =
     `<button type="button" class="player-close" aria-label="Cerrar detalle">✕</button>` +
-    `<div class="player-head">${p.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar-fallback">👤</span>`}` +
+    `<div class="player-head">${avatarHtml(p.photo, p.photoMeta)}` +
     `<div><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️ Admin" : ""}</strong>` +
     `<div class="admin-sub">${p.accountType === "google" ? "🔵 Cuenta Google" : "👤 Invitado"}` +
     `${p.email ? ` · ${esc(p.email)}` : ""}${p.guestName ? ` · usuario: ${esc(p.guestName)}` : ""}</div></div></div>` +
@@ -1947,7 +2204,7 @@ const MANUAL_GENERAL = [
     controls:"Se tocan con el dedo o clic. Solo funcionan durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
     win:"En 🌎 Top global manda quien tenga más puntos. Toca a un jugador para ver sus estadísticas y vuelve a tocarlo (o la ✕) para cerrar.",
-    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso." }
+    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible y subir foto o GIF (GIF animado hasta 250 KB); se ve en el top y no afecta tu progreso." }
 ];
 const MANUAL_GAMES = [
   { id:"tap", icon:"👆", name:"Toca el orbe", how:"Toca el orbe de fuego las veces que indica el contador. Cada toque lo mueve a otro lugar.", win:"Ganas al completar los toques. Pierdes si se acaba el tiempo.", controls:"Dedo o clic sobre el orbe." },
@@ -2042,6 +2299,7 @@ window.addEventListener("online", () => {
   });
 });
 applyMode();
+loadCustomization();
 renderManual();
 renderStart();
 hud();

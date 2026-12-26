@@ -13,7 +13,7 @@
 <meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=20261225-17">
+<link rel="stylesheet" href="styles.css?v=20261225-18">
 </head>
 <body>
 <div class="phone" id="phone">
@@ -104,7 +104,7 @@
             <p class="auth-msg" id="authMsg" role="status"></p>
           </div>
           <div id="authProfile" class="hidden">
-            <img id="profilePhoto" alt="" referrerpolicy="no-referrer">
+            <span class="avatar-wrap profile-avatar"><img id="profilePhoto" alt="" referrerpolicy="no-referrer"><span class="avatar-fallback" id="profilePhotoFallback">👤</span></span>
             <div class="profile-meta"><strong id="profileName"></strong></div>
             <button id="googleReconnectBtn" class="mini-btn hidden" type="button">↻ Reconectar Google</button>
             <button id="signOutBtn" class="mini-btn" type="button">Cerrar sesión</button>
@@ -112,8 +112,34 @@
           <div id="authGuest" class="hidden">
             <span>👤 <strong id="guestNameLabel">Invitado</strong></span>
             <button id="guestLoginBtn" class="mini-btn" type="button">Iniciar sesión</button>
-            <div class="guest-name-row"><input id="guestNameEdit" class="name-input" type="text" maxlength="24" placeholder="Nombre de usuario" autocomplete="nickname"><button id="guestNameSave" class="mini-btn" type="button">Guardar nombre</button></div>
           </div>
+        </div>
+        <div class="customize-box hidden" id="customizeBox">
+          <strong>✏️ Personaliza tu perfil</strong>
+          <div class="customize-head">
+            <span class="avatar-wrap customize-avatar"><img id="customPhotoPreview" alt="" referrerpolicy="no-referrer"><span class="avatar-fallback" id="customPhotoFallback">👤</span></span>
+            <div class="customize-actions">
+              <button id="photoUploadBtn" class="mini-btn" type="button">🖼️ Subir foto o GIF</button>
+              <button id="photoRemoveBtn" class="mini-btn hidden" type="button">Quitar foto</button>
+              <input id="photoFile" type="file" accept="image/*,.gif" class="hidden" aria-label="Elegir foto de perfil">
+            </div>
+          </div>
+          <label class="customize-label" for="displayNameInput">Nombre visible</label>
+          <div class="guest-name-row"><input id="displayNameInput" class="name-input" type="text" maxlength="24" placeholder="Tu nombre en el top" autocomplete="nickname"><button id="displayNameSave" class="mini-btn" type="button">Guardar</button></div>
+          <p class="customize-note">2 a 24 caracteres. Déjalo vacío para volver a tu nombre original. Cambiarlo no afecta tu progreso.</p>
+          <div class="photo-editor hidden" id="photoEditor">
+            <div class="crop-stage" id="cropStage" aria-label="Ajusta tu foto: arrastra para mover">
+              <img id="cropImg" alt="" draggable="false">
+            </div>
+            <label class="customize-label" for="cropZoom">Zoom</label>
+            <input id="cropZoom" type="range" min="1" max="3" step="0.01" value="1">
+            <p class="customize-note" id="cropNote">Arrastra la foto para encuadrarla y usa el zoom (o pinza con dos dedos).</p>
+            <div class="crop-actions">
+              <button id="cropSave" class="mini-btn crop-save" type="button">Guardar foto</button>
+              <button id="cropCancel" class="mini-btn" type="button">Cancelar</button>
+            </div>
+          </div>
+          <p class="customize-msg" id="customMsg" role="status"></p>
         </div>
         <div class="records" id="records"></div>
         <div class="profile-stats" id="profileStats"></div>
@@ -156,7 +182,7 @@
     </div>
   </div>
 </div>
-<script src="config.js?v=20261225-17"></script>
-<script src="script.js?v=20261225-17"></script>
+<script src="config.js?v=20261225-18"></script>
+<script src="script.js?v=20261225-18"></script>
 </body>
 </html>
