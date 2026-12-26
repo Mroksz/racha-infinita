@@ -196,9 +196,11 @@ function scheduleCloudSync() {
   if (access === "choose" || !window.RACHA_FIREBASE_CONFIG) return;
   clearTimeout(cloudSyncTimer);
   const epoch = accountEpoch;
+  // Debounce corto: al sumar puntos la marca sube casi en vivo (crea la
+  // fila del Top si es la primera), sin escribir en cada reto.
   cloudSyncTimer = setTimeout(() => {
     if (epoch === accountEpoch) syncLeaderboard({ render:false });
-  }, 2500);
+  }, 900);
 }
 function loadProgress() {
   loadCustomization();
@@ -1351,7 +1353,14 @@ function setAccess(next, nextProfile = null, saveOutgoing = true) {
   renderStart(); hud();
 }
 function enterGuest(name) {
-  const clean = (name || "").trim().slice(0, 24);
+  const clean = (name || "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 24);
+  if (!clean) {
+    // Invitado siempre con nombre: así su cuenta aparece en Admin y en el
+    // Top con su identidad, sin filas «Invitado» duplicadas sin dueño.
+    $("authMsg").textContent = "👤 Escribe tu nombre de usuario para entrar como invitado.";
+    $("guestNameInput").focus();
+    return;
+  }
   const outgoingAccess = access, outgoingGuestName = guestName;
   if (outgoingAccess !== "choose") saveProgress(false);
   const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
@@ -1381,10 +1390,12 @@ function enterGuest(name) {
   closePlayerCard({ save:false }); closeAdminDetail(); clearAdminData();
   renderStart(); hud();
   toast("👤 Jugando como " + (guestName || "invitado"));
-  const epoch = accountEpoch;
-  loadCloudProgress().then(() => { if (epoch === accountEpoch) syncLeaderboard(); });
+  registerCloudAccount(); // users/{uid} de inmediato, aunque no juegue
 }
 $("guestBtn").addEventListener("click", () => enterGuest($("guestNameInput").value));
+$("guestNameInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); enterGuest($("guestNameInput").value); }
+});
 $("guestLoginBtn").addEventListener("click", () => { saveProgress(false); setAccess("choose", null, false); });
 $("signOutBtn").addEventListener("click", async () => {
   const epoch = accountEpoch;
@@ -1708,10 +1719,7 @@ function adoptGoogleUser(user) {
   if (!$("panel-top").classList.contains("hidden")) renderLeaderboard();
   $("authMsg").textContent = "";
   toast("👋 ¡Hola, " + (nextProfile.name.split(" ")[0] || "jugador") + "!");
-  const epoch = accountEpoch;
-  loadCloudProgress({ notify:true }).then(() => {
-    if (epoch === accountEpoch) syncLeaderboard();
-  });
+  registerCloudAccount({ notify:true }); // users/{uid} de inmediato
   return true;
 }
 async function handleGisCredential(response) {
@@ -2189,14 +2197,117 @@ async function fetchLeaderboardRows() {
     return attempt();
   }
 }
+const localTopRow = () => access !== "choose" && S.best > 0
+  ? { uid: storedCloudUid(), isMe:true, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
+      banner: customBanner, bannerMeta: customBannerMeta,
+      guestName: access === "guest" ? guestName : "",
+      accountType: access === "google" ? "google" : "guest",
+      best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
+      lastPlayed:store.get(pkey("lastPlayed"), null) } : null;
+const normIdentity = (v) => String(v || "")
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .trim().toLowerCase().replace(/\s+/g, " ");
+// Procesa filas de la nube: sin duplicados, sin mezclar cuentas y orden
+// estricto mayor→menor. Se colapsa solo la MISMA identidad: mismo uid,
+// uids anónimos conocidos del mismo invitado, o mismo guestName entre
+// invitados (uids anónimos viejos). Dos cuentas Google con el mismo
+// nombre visible NO se fusionan: son personas distintas.
+function applyLeaderboardRows(fetched, { paint = true } = {}) {
+  const localRow = localTopRow();
+  let rows = (fetched || [])
+    // Solo se filtran filas sin nombre Y sin puntos; todos los que ya
+    // sumaron puntos aparecen en el top.
+    .filter((r) => String(r.name || "").trim() || (Number(r.best) || 0) > 0);
+  const known = new Set(knownGuestUids());
+  const sameGuest = (a, b) => {
+    const ga = normIdentity(a.guestName), gb = normIdentity(b.guestName);
+    return !!ga && ga === gb &&
+      a.accountType !== "google" && b.accountType !== "google";
+  };
+  const deduped = [];
+  for (const r of rows) {
+    r.best = Number(r.best) || 0;
+    const idx = deduped.findIndex(x =>
+      (r.uid && x.uid === r.uid) ||
+      (known.has(r.uid) && known.has(x.uid)) ||
+      sameGuest(x, r));
+    if (idx >= 0) deduped[idx] = mergeRow(deduped[idx], r);
+    else deduped.push(r);
+  }
+  rows = deduped;
+  if (localRow) {
+    // Tu fila: se fusiona solo con TU marca de la nube (tu uid, tus uids
+    // de invitado o tu guestName), nunca con un tocayo. Entra en su
+    // posición real tras ordenar, nunca arriba por defecto.
+    const ownIdx = rows.findIndex(r => isOwnRow(r) || sameGuest(r, localRow));
+    if (ownIdx >= 0) {
+      const cloud = rows[ownIdx];
+      rows[ownIdx] = mergeRow(cloud, { ...localRow, uid: cloud.uid || localRow.uid,
+        name: displayName(),
+        photo: localRow.photo || cloud.photo || "",
+        banner: localRow.banner || cloud.banner || "",
+        coins: S.coins });
+      rows[ownIdx].isMe = true;
+      if (rows[ownIdx].best > S.best) { // la nube traía una marca mayor: se adopta
+        S.best = rows[ownIdx].best; S.bestStreak = rows[ownIdx].streak;
+        S.bestLevel = rows[ownIdx].level; S.games = rows[ownIdx].games; saveProgress(false);
+      }
+    } else {
+      rows.push(localRow);
+    }
+  }
+  // Orden estricto de mayor a menor puntos siempre; empates por última
+  // partida y nombre para que la tabla no baile entre cargas.
+  rows.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0) ||
+    (Number(b.lastPlayed)||0) - (Number(a.lastPlayed)||0) ||
+    String(a.name||"").localeCompare(String(b.name||"")));
+  leaderboardCache = rows.slice(0, 100);
+  if (paint) {
+    // Si estás escribiendo un comentario en una tarjeta abierta, no se
+    // repinta encima: la caché ya quedó actualizada y se pinta al salir.
+    const typing = document.activeElement &&
+      document.activeElement.closest &&
+      document.activeElement.closest("#playerCard input, #playerCard textarea");
+    if (!typing) paintLeaderboardRows();
+  }
+  return leaderboardCache;
+}
+// Top en vivo: en cuanto cualquier jugador suma puntos y su fila se crea
+// o actualiza en leaderboard, la tabla abierta se refresca sola.
+let leaderboardLiveUnsub = null, leaderboardLiveStarting = false;
+async function startLeaderboardLive() {
+  if (leaderboardLiveUnsub || leaderboardLiveStarting ||
+      !window.RACHA_FIREBASE_CONFIG) return;
+  leaderboardLiveStarting = true;
+  try {
+    const fb = await firebaseReady();
+    if (!fb || typeof fb.fsMod.onSnapshot !== "function") return;
+    const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
+      fb.fsMod.limit(100));
+    leaderboardLiveUnsub = fb.fsMod.onSnapshot(q, (snap) => {
+      leaderboardToken++; // invalida una carga fetch más vieja en curso
+      const rows = snap.docs.map((d) => {
+        let data;
+        try { data = d.data({ serverTimestamps: "estimate" }); }
+        catch { data = d.data(); }
+        return { ...data, uid: d.id };
+      });
+      applyLeaderboardRows(rows, {
+        paint: !$("panel-top").classList.contains("hidden") });
+    }, (err) => {
+      console.warn("[Racha] leaderboard onSnapshot", err);
+      leaderboardLiveUnsub = null; // se reintenta al volver a abrir el Top
+    });
+  } catch (err) {
+    console.warn("[Racha] startLeaderboardLive", err);
+  } finally {
+    leaderboardLiveStarting = false;
+  }
+}
 async function renderLeaderboard() {
   const token = ++leaderboardToken;
   const box = $("leaderboard");
-  const localRow = access !== "choose" && S.best > 0
-    ? { uid: storedCloudUid(), isMe:true, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
-        banner: customBanner, bannerMeta: customBannerMeta,
-        best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
-        lastPlayed:store.get(pkey("lastPlayed"), null) } : null;
+  const localRow = localTopRow();
   const localHtml = localRow
     ? `<ol class="top-list">${topRowHtml(localRow, 0, "🏆")}</ol>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
@@ -2206,64 +2317,12 @@ async function renderLeaderboard() {
     bindTopRows(box);
     return;
   }
+  startLeaderboardLive();
   if (!leaderboardCache) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
     const fetched = await fetchLeaderboardRows();
     if (token !== leaderboardToken) return; // una carga más nueva ya ganó
-    let rows = fetched
-      // Solo se filtran filas sin nombre Y sin puntos; todos los que ya
-      // jugaron aparecen en el top.
-      .filter((r) => String(r.name || "").trim() || (Number(r.best) || 0) > 0);
-    // Sin duplicados del mismo jugador: se colapsa por uid y también por
-    // nombre normalizado (uids anónimos viejos del mismo invitado, o tu
-    // fila local inyectada cuando la nube aún no trae tu uid). Gana la
-    // marca mayor y se conservan foto/banner de la fila más completa.
-    const normName = (r) => String(r.displayName || r.name || "")
-      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-      .trim().toLowerCase().replace(/\s+/g, " ");
-    const known = new Set(knownGuestUids());
-    const deduped = [];
-    for (const r of rows) {
-      r.best = Number(r.best) || 0;
-      const nn = normName(r);
-      const idx = deduped.findIndex(x =>
-        (r.uid && x.uid === r.uid) ||
-        (known.has(r.uid) && known.has(x.uid)) ||
-        (nn && normName(x) === nn));
-      if (idx >= 0) deduped[idx] = mergeRow(deduped[idx], r);
-      else deduped.push(r);
-    }
-    rows = deduped;
-    if (localRow) {
-      // Tu fila: se fusiona con tu marca de la nube (la mayor manda) y
-      // entra en su posición real tras ordenar, nunca arriba por defecto.
-      const ownIdx = rows.findIndex(r => isOwnRow(r) ||
-        (normName(r) && normName(r) === normName(localRow)));
-      if (ownIdx >= 0) {
-        const cloud = rows[ownIdx];
-        rows[ownIdx] = mergeRow(cloud, { ...localRow, uid: cloud.uid || localRow.uid,
-          name: displayName(),
-          photo: localRow.photo || cloud.photo || "",
-          banner: localRow.banner || cloud.banner || "",
-          coins: S.coins });
-        rows[ownIdx].isMe = true;
-        if (rows[ownIdx].best > S.best) { // la nube traía una marca mayor: se adopta
-          S.best = rows[ownIdx].best; S.bestStreak = rows[ownIdx].streak;
-          S.bestLevel = rows[ownIdx].level; S.games = rows[ownIdx].games; saveProgress(false);
-        }
-      } else {
-        rows.push(localRow);
-      }
-    }
-    // Orden estricto de mayor a menor puntos siempre; empates por última
-    // partida y nombre para que la tabla no baile entre cargas.
-    rows.sort((a,b) => (Number(b.best)||0) - (Number(a.best)||0) ||
-      (Number(b.lastPlayed)||0) - (Number(a.lastPlayed)||0) ||
-      String(a.name||"").localeCompare(String(b.name||"")));
-    leaderboardCache = rows.slice(0, 100);
-    // paintLeaderboardRows también actualiza la tarjeta de perfil abierta
-    // (o la cierra limpio si ese jugador ya no está en el top).
-    paintLeaderboardRows();
+    applyLeaderboardRows(fetched);
   } catch (err) {
     console.warn("[Racha] renderLeaderboard", err);
     if (token !== leaderboardToken) return;
@@ -2416,6 +2475,18 @@ async function loadCloudProgressNow({ notify = false } = {}) {
     return false; /* sin red: sigue el progreso local de esta cuenta */
   }
 }
+/* Registro inmediato de la cuenta en la nube: al crear/entrar (Google o
+   invitado con nombre) se escribe users/{uid} de una vez, aunque aún no
+   juegue, para que aparezca en la lista Admin. La carga del progreso en
+   la nube va en paralelo; syncLeaderboard lee el documento previo y
+   fusiona (marca mayor, historial, personalización) antes de escribir,
+   así registrar de inmediato nunca pisa el progreso de otro dispositivo
+   ni mezcla cuentas (época + identidad verificadas en cada paso). */
+function registerCloudAccount(options = {}) {
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
+  loadCloudProgress(options);
+  return syncLeaderboard();
+}
 let syncChain = Promise.resolve(), syncPromise = null, syncKey = "", syncPending = null;
 function syncLeaderboard(options = {}) {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
@@ -2467,6 +2538,11 @@ async function syncLeaderboardNow(options = {}) {
         (Number(userData.progress.updatedAt) || 0) > (store.get(pkey("updatedAt"), 0) || 0)) {
       mergeCloudProgress(userData.progress);
     }
+    // El historial de la nube se fusiona siempre: el snapshot que se sube
+    // nunca borra partidas guardadas desde otro dispositivo.
+    if (sameUser && Array.isArray(userData?.progress?.history)) {
+      mergeHistory(userData.progress.history);
+    }
     if (epoch !== accountEpoch) return false;
     // Si otro dispositivo cambió nombre/foto hace poco, se adopta antes de
     // subir para no pisarlo con la copia local vieja.
@@ -2514,8 +2590,11 @@ async function syncLeaderboardNow(options = {}) {
       } catch (err) { lbError = err; console.warn("[Racha] sync leaderboard", err); }
     }
     if (epoch !== accountEpoch) return false;
-    // Progreso completo en la nube por usuario (Google o invitado), aunque
-    // aún no tenga récord: así el admin ve a todos los que ya jugaron.
+    // Progreso completo en la nube por usuario (Google o invitado con
+    // nombre), desde que se crea la cuenta y aunque aún no juegue ni
+    // tenga récord: así cada usuario nuevo aparece en la lista Admin.
+    // La fila leaderboard se crea arriba en cuanto suma sus primeros
+    // puntos (best > 0) y se actualiza en vivo al seguir sumando.
     try {
       await fb.fsMod.setDoc(userRef, {
         name: clip(displayName(), 80), displayName: clip(customName, 24),
@@ -2926,7 +3005,14 @@ $("feedbackInput").addEventListener("keydown", (e) => {
    Lee leaderboard (pública) y users (progreso completo). Si las reglas de
    Firestore aún no dejan al admin leer users, degrada a leaderboard con aviso. */
 let adminPlayers = [], adminLoaded = false, adminNote = "", selectedAdminUid = null;
+let adminLiveUnsubs = [], adminLiveStarting = false;
+let adminLiveLb = null, adminLiveUs = null; // Map uid -> data, en vivo
+function stopAdminLive() {
+  adminLiveUnsubs.forEach((u) => { try { u && u(); } catch {} });
+  adminLiveUnsubs = []; adminLiveLb = null; adminLiveUs = null;
+}
 function clearAdminData() {
+  stopAdminLive();
   adminPlayers = []; adminLoaded = false; adminNote = ""; selectedAdminUid = null;
   const list = $("adminList"), detail = $("adminDetail"), note = $("adminNote");
   if (list) list.innerHTML = "";
@@ -2976,6 +3062,87 @@ function normalizePlayer(uid, lb, us) {
     hasLeaderboard: !!lb
   };
 }
+// Fusiona users + leaderboard por identidad, sin duplicados ni mezclas:
+// misma cuenta Google (emailHash) o mismo invitado (guestName) con uids
+// anónimos viejos cuentan una sola vez, con sus mejores marcas. Dos
+// cuentas distintas con el mismo nombre visible quedan separadas.
+function buildAdminPlayers(byUid) {
+  const groups = new Map();
+  for (const [uid, v] of byUid.entries()) {
+    const isPlayer = v.lb || (v.us && (v.us.progress || v.us.accountType ||
+      v.us.emailHash || v.us.guestName));
+    if (!isPlayer) continue;
+    const guestKey = normIdentity((v.us && v.us.guestName) || (v.lb && v.lb.guestName));
+    const key = (v.us && v.us.emailHash) ? "google:" + v.us.emailHash
+      : (guestKey && (!v.us || v.us.accountType !== "google") &&
+         (!v.lb || v.lb.accountType !== "google")) ? "guest:" + guestKey
+      : "uid:" + uid;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(normalizePlayer(uid, v.lb, v.us));
+  }
+  return [...groups.values()].map((list) => {
+    const primary = [...list].sort((a, b) =>
+      b.best - a.best || b.updatedAt - a.updatedAt)[0];
+    const maxOf = (field) => Math.max(...list.map((x) => Number(x[field]) || 0));
+    const firstOf = (field) => (list.find((x) => x[field]) || {})[field] || primary[field];
+    return { ...primary,
+      photo: primary.photo || firstOf("photo"),
+      banner: primary.banner || firstOf("banner"),
+      best: maxOf("best"), streak: maxOf("streak"),
+      level: Math.max(1, maxOf("level")), games: maxOf("games"),
+      coins: primary.coins != null ? primary.coins
+        : (list.find((x) => x.coins != null) || {}).coins ?? null,
+      lastPlayed: maxOf("lastPlayed"), updatedAt: maxOf("updatedAt"),
+      hasCloud: list.some((x) => x.hasCloud),
+      hasLeaderboard: list.some((x) => x.hasLeaderboard) };
+  });
+}
+function applyAdminLive() {
+  if (!isAdmin() || (!adminLiveLb && !adminLiveUs)) return;
+  const byUid = new Map();
+  (adminLiveLb || new Map()).forEach((lb, uid) => byUid.set(uid, { lb, us: null }));
+  (adminLiveUs || new Map()).forEach((us, uid) => {
+    const cur = byUid.get(uid) || { lb: null, us: null };
+    cur.us = us; byUid.set(uid, cur);
+  });
+  adminPlayers = buildAdminPlayers(byUid);
+  adminLoaded = true;
+  // Cada usuario nuevo que se crea (users) o suma puntos (leaderboard)
+  // aparece solo en la lista, sin recargar ni tocar «Actualizar».
+  if (!$("panel-admin").classList.contains("hidden")) drawAdminList();
+}
+async function startAdminLive() {
+  if (!isAdmin() || adminLiveUnsubs.length || adminLiveStarting ||
+      !window.RACHA_FIREBASE_CONFIG) return;
+  adminLiveStarting = true;
+  try {
+    const fb = await firebaseReady();
+    if (!fb || typeof fb.fsMod.onSnapshot !== "function" || !isAdmin()) return;
+    const snapMap = (snap) => new Map(snap.docs.map((d) => {
+      let data;
+      try { data = d.data({ serverTimestamps: "estimate" }); }
+      catch { data = d.data(); }
+      return [d.id, data];
+    }));
+    adminLiveUnsubs.push(fb.fsMod.onSnapshot(
+      fb.fsMod.collection(fb.db, "leaderboard"),
+      (snap) => { adminLiveLb = snapMap(snap); applyAdminLive(); },
+      (err) => { console.warn("[Racha] admin leaderboard onSnapshot", err); }));
+    adminLiveUnsubs.push(fb.fsMod.onSnapshot(
+      fb.fsMod.collection(fb.db, "users"),
+      (snap) => { adminLiveUs = snapMap(snap); adminNote = ""; applyAdminLive(); },
+      (err) => {
+        console.warn("[Racha] admin users onSnapshot", err);
+        adminNote = "ℹ️ Aún no puedo leer la colección users (permisos de Firestore): " +
+          "muestro los datos del top global.";
+        applyAdminLive();
+      }));
+  } catch (err) {
+    console.warn("[Racha] startAdminLive", err);
+  } finally {
+    adminLiveStarting = false;
+  }
+}
 async function renderAdmin(force = false) {
   if (!isAdmin()) return;
   const list = $("adminList"), note = $("adminNote");
@@ -2983,8 +3150,10 @@ async function renderAdmin(force = false) {
     note.textContent = "⚠️ Firebase no está conectado en config.js.";
     list.innerHTML = ""; return;
   }
-  if (adminLoaded && !force) { drawAdminList(); return; }
-  note.textContent = "Cargando jugadores…";
+  // Sin caché vieja: cada vez que se abre Admin se lee fresco (y la
+  // escucha en vivo lo mantiene al día con usuarios nuevos).
+  if (!adminLoaded) note.textContent = "Cargando jugadores…";
+  startAdminLive();
   try {
     const fb = await firebaseReady();
     const byUid = new Map();
@@ -3004,11 +3173,9 @@ async function renderAdmin(force = false) {
         "muestro los datos del top global. Al dar permiso de lectura al admin, " +
         "aquí aparecerán también monedas y progreso completo.";
     }
-    // users también guarda perfiles de RESPAWN: solo cuentan como jugadores
-    // los que tienen progreso del juego o marca en el top.
-    adminPlayers = [...byUid.entries()]
-      .filter(([, v]) => v.lb || (v.us && v.us.progress))
-      .map(([uid, v]) => normalizePlayer(uid, v.lb, v.us));
+    // Todos los usuarios creados (users, aunque no jueguen) + todos los
+    // que ya sumaron puntos (leaderboard), fusionados sin duplicados.
+    adminPlayers = buildAdminPlayers(byUid);
     adminLoaded = true;
     drawAdminList();
   } catch (err) {
@@ -3026,7 +3193,8 @@ function drawAdminList() {
   const rows = adminPlayers
     .filter(p => !q || p.name.toLowerCase().includes(q) || 
                  p.guestName.toLowerCase().includes(q))
-    .sort((a, b) => key(b) - key(a));
+    .sort((a, b) => key(b) - key(a) ||
+      String(a.name).localeCompare(String(b.name)));
   const google = adminPlayers.filter(p => p.accountType === "google").length;
   $("adminSummary").textContent =
     `${adminPlayers.length} jugadores · ${google} con Google · ${adminPlayers.length - google} invitados`;
@@ -3145,8 +3313,8 @@ const MANUAL_GENERAL = [
   { icon:"🪙", name:"Monedas y botones laterales", how:"Ganas monedas al acertar (más cada 5 de racha). Los botones de la derecha te ayudan durante el reto.",
     win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
-  { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
-    win:"En 🌎 Top global manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
+  { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu cuenta se registra en la nube en cuanto entras (aunque aún no juegues) y tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
+    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso. Con 😊 reaccionas a cualquier jugador del top (una reacción por usuario, la tuya en dorado; toca la misma otra vez para quitarla)." },
   { icon:"💬", name:"Comentarios y reacciones", how:"Cada jugador tiene sus comentarios dentro de su perfil en el 🌎 Top global (toca su fila; en PC también con clic derecho): se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Borra tu propio comentario con 🗑️ cuando quieras.",
@@ -3154,7 +3322,7 @@ const MANUAL_GENERAL = [
   { icon:"📬", name:"Feedback para SoyMr", how:"En 👤 Perfil, debajo de tu banner, está la sección 💬 Feedback: cuéntale a SoyMr qué te gustó, qué falló o qué juego quieres ver.",
     win:"Envía con Google o como invitado con nombre (máx. 500 caracteres): Enter envía y Shift+Enter hace salto de línea. Tu mensaje le llega a SoyMr para tomarlo en cuenta.",
     controls:"Escribe en la caja y toca «Enviar feedback». Sin sesión o sin nombre de invitado, primero entra a tu cuenta." },
-  { icon:"🛡️", name:"Admin (solo Jaret)", how:"La pestaña 🛡️ Admin solo aparece en la cuenta del admin. Ahí se ven todos los jugadores (Google e invitados) con su progreso completo, sin correos.",
+  { icon:"🛡️", name:"Admin (solo Jaret)", how:"La pestaña 🛡️ Admin solo aparece en la cuenta del admin. Ahí aparecen todos los usuarios que se crean (Google e invitados con nombre), desde que entran aunque aún no jueguen, con su progreso completo y sin correos; la lista se actualiza sola cuando alguien nuevo se registra o suma puntos.",
     win:"Al tocar un jugador, el admin puede ♻️ Reiniciar su marca (récord, racha, nivel y partidas en 0) o 🚫 Quitarlo del top, siempre con confirmación antes. También puede borrar cualquier comentario de un perfil con 🗑️.",
     controls:"Solo la cuenta admin ve estas opciones; para los demás jugadores no existen." }
 ];
@@ -3241,7 +3409,18 @@ $("panel-top").addEventListener("click", (e) => {
 $("panel-admin").addEventListener("click", (e) => {
   if (!e.target.closest(".admin-row, .player-card, .admin-tools")) closeAdminDetail();
 });
-window.addEventListener("pagehide", () => { if (access !== "choose") saveProgress(false); });
+window.addEventListener("pagehide", () => {
+  if (access === "choose") return;
+  saveProgress(false);
+  clearTimeout(cloudSyncTimer);
+  syncLeaderboard({ render:false }); // intento de subir lo sumado al salir
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" || access === "choose") return;
+  saveProgress(false);
+  clearTimeout(cloudSyncTimer);
+  syncLeaderboard({ render:false });
+});
 // Al recuperar conexión se reintenta subir la marca y se refresca el Top.
 window.addEventListener("online", () => {
   if (access === "choose") return;
@@ -3262,9 +3441,7 @@ if (window.RACHA_FIREBASE_CONFIG) {
   gisReady().catch((err) => console.warn("[Racha] precarga GIS", err));
   const epochAtBoot = accountEpoch;
   firebaseReady();
-  if (access !== "choose") {
-    loadCloudProgress().then(() => {
-      if (accountEpoch === epochAtBoot) syncLeaderboard();
-    });
+  if (access !== "choose" && accountEpoch === epochAtBoot) {
+    registerCloudAccount(); // asegura users/{uid} y la fila del Top
   }
 }

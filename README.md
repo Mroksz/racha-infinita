@@ -58,7 +58,7 @@ Proyecto de [SoyMr](https://soymr.fun).
 Al abrir el juego eliges cómo entrar:
 
 - **Iniciar sesión con Google** (Google Identity Services): se muestra tu foto, nombre y correo, y tu progreso queda ligado a tu cuenta en este navegador. Puedes cerrar sesión desde la pantalla de inicio para cambiar de cuenta.
-- **Jugar como invitado**: progreso solo local, sin cuenta.
+- **Jugar como invitado**: con nombre de usuario obligatorio; su progreso se guarda separado por nombre, en el navegador y en la nube (usuario anónimo de Firebase por nombre).
 
 La **tabla global** corre sobre Firebase Firestore (proyecto propio `racha-infinita`, independiente de RESPAWN): todos los que ya jugaron aparecen ordenados de mayor a menor puntos (🥇🥈🥉 y números desde el 4). Cada fila es compacta, de una sola línea como la tabla anterior: medalla/número, avatar, nombre, las **reacciones ya puestas a ese jugador** en chico (emoji con foto de quien las puso), sus puntos y **😊** chico, con el **banner del jugador de fondo** bien recortado (o un degradado si no tiene). Sin botón «Ver perfil»: el perfil se abre tocando la fila (en PC también con clic derecho). Con **😊** se reacciona a un jugador (paleta ❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀, una por usuario, la tuya en dorado, guardadas en `leaderboard/{uid}.reactions` mapa uid→{emoji, name, photo} y conservadas al sincronizar la marca). Eso abre su info completa: banner grande, foto, nombre, récord/racha/nivel/partidas/monedas/última vez, sus reacciones y sus comentarios.
 
@@ -87,7 +87,7 @@ service cloud.firestore {
 
 ### 🛡️ Panel Admin (solo Jaret)
 
-La pestaña **🛡️ Admin** solo aparece en la cuenta del admin (`okmr50422@gmail.com`): lista a todos los jugadores (Google e invitados) con su progreso completo, sin correos. Al tocar un jugador, el admin puede:
+La pestaña **🛡️ Admin** solo aparece en la cuenta del admin (`okmr50422@gmail.com`): lista a todos los usuarios creados (Google e invitados con nombre), desde que entran aunque aún no jueguen, con su progreso completo, sin correos, actualizándose en vivo cuando alguien se registra o suma puntos. Al tocar un jugador, el admin puede:
 
 - **♻️ Reiniciar marca**: récord, mejor racha, nivel máximo y partidas quedan en 0 en `leaderboard` y en `progress` de `users` (la cuenta, nombre, foto y banner se conservan).
 - **🚫 Quitar del top**: borra su documento de `leaderboard` (su cuenta y progreso se conservan; puede volver si juega y sincroniza).
@@ -95,7 +95,7 @@ La pestaña **🛡️ Admin** solo aparece en la cuenta del admin (`okmr50422@gm
 
 Toda acción destructiva pide confirmación antes. Las reglas de Firestore deben permitir al admin escribir/borrar en `leaderboard` y actualizar `users`, además de borrar comentarios.
 
-Al jugar con Google o como invitado con nombre, tu marca (nombre, foto, banner, récord, racha, nivel, partidas y fecha) se sincroniza a `leaderboard` y tu progreso completo a `users`, sin mezclar cuentas.
+Al crear/entrar con Google o como invitado con nombre, la cuenta se registra de inmediato en `users/{uid}` (aunque aún no juegue), así cada usuario nuevo aparece en la lista Admin. En cuanto suma sus primeros puntos se crea su fila en `leaderboard` y se actualiza en vivo al seguir sumando (debounce corto de ~0.9 s tras cada acierto, más sincronización al empezar/terminar la partida y al salir de la página); el Top se escucha con `onSnapshot`, ordenado de mayor a menor, sin filas duplicadas (misma identidad: uid, uids de invitado conocidos o mismo `guestName`) y sin mezclar cuentas distintas aunque compartan nombre visible. La lista Admin también se escucha en vivo (`users` + `leaderboard` fusionados por identidad) y se lee fresca cada vez que se abre la pestaña.
 
 > Nota: Racha Infinita usa su propio proyecto de Firebase (`racha-infinita`), independiente de RESPAWN, con `racha.soymr.fun` como dominio autorizado en Firebase Authentication. El modo invitado funciona siempre.
 
