@@ -192,8 +192,68 @@ function mergeCloudProgress(cloud) {
   progressSet("updatedAt", Math.max(localUpdated, cloudUpdated));
   return true;
 }
+/* Cola persistente de la fila pública del Top. Se guarda ANTES de intentar
+   subir (al sumar, terminar, abrir el Top, volver online o recargar) y solo
+   se borra cuando Firestore confirma leaderboard/{uid}. Así, cerrar la
+   página durante el debounce o perder conexión no pierde la marca: al
+   volver se reintenta sola. No guarda foto/banner (pueden ser grandes):
+   al reintentar se usan los datos actuales de esta misma cuenta. */
+const PENDING_LEADERBOARD_KEY = "pendingLeaderboardSync";
+function pendingLeaderboardQueue() {
+  const list = store.get(PENDING_LEADERBOARD_KEY, []);
+  return Array.isArray(list) ? list.filter((x) => x && x.accountId) : [];
+}
+function savePendingLeaderboardQueue(list) {
+  if (list.length) store.set(PENDING_LEADERBOARD_KEY, list.slice(-10));
+  else store.remove(PENDING_LEADERBOARD_KEY);
+}
+function pendingLeaderboardForCurrent() {
+  if (access === "choose") return null;
+  return pendingLeaderboardQueue().find((x) => x.accountId === accountId()) || null;
+}
+function queueLeaderboardSync(reason = "sync") {
+  if (access === "choose" || S.best <= 0) return null;
+  const id = accountId();
+  const list = pendingLeaderboardQueue();
+  const idx = list.findIndex((x) => x.accountId === id);
+  const prev = idx >= 0 ? list[idx] : {};
+  const entry = {
+    accountId: id,
+    uid: storedCloudUid() || prev.uid || null,
+    best: Math.max(Number(prev.best) || 0, Number(S.best) || 0),
+    streak: Math.max(Number(prev.streak) || 0, Number(S.bestStreak) || 0),
+    level: Math.max(Number(prev.level) || 1, Number(S.bestLevel) || 1),
+    games: Math.max(Number(prev.games) || 0, Number(S.games) || 0),
+    coins: Number(S.coins) || 0,
+    attempts: Number(prev.attempts) || 0,
+    reason,
+    queuedAt: Number(prev.queuedAt) || Date.now(),
+    updatedAt: Date.now(),
+    lastAttemptAt: Number(prev.lastAttemptAt) || 0,
+    lastError: prev.lastError || ""
+  };
+  if (idx >= 0) list[idx] = entry; else list.push(entry);
+  savePendingLeaderboardQueue(list);
+  return entry;
+}
+function clearPendingLeaderboard(id = accountId()) {
+  savePendingLeaderboardQueue(
+    pendingLeaderboardQueue().filter((x) => x.accountId !== id));
+}
+function markPendingLeaderboardAttempt(err) {
+  const entry = pendingLeaderboardForCurrent();
+  if (!entry) return;
+  const list = pendingLeaderboardQueue().map((x) =>
+    x.accountId === entry.accountId
+      ? { ...x, attempts: (Number(x.attempts) || 0) + 1,
+          lastAttemptAt: Date.now(),
+          lastError: String(err?.code || err?.message || "sync-error").slice(0, 120) }
+      : x);
+  savePendingLeaderboardQueue(list);
+}
 function scheduleCloudSync() {
   if (access === "choose" || !window.RACHA_FIREBASE_CONFIG) return;
+  queueLeaderboardSync("score"); // persistente desde el acierto, antes del debounce
   clearTimeout(cloudSyncTimer);
   const epoch = accountEpoch;
   // Debounce corto: al sumar puntos la marca sube casi en vivo (crea la
@@ -1985,12 +2045,22 @@ function closePlayerCard({ save = true } = {}) {
     saveProgress(false); syncLeaderboard({ render:false }); // queda guardado al volver
   }
 }
-const syncNoticeHtml = () => syncNotice
-  ? `<p class="empty sync-note" role="status">⚠️ ${esc(syncNotice)}</p>` : "";
+const syncNoticeHtml = () => {
+  if (syncNotice)
+    return `<p class="empty sync-note" role="status">⚠️ ${esc(syncNotice)}</p>`;
+  // La cola persistente también se anuncia: nunca es un fallo silencioso.
+  return pendingLeaderboardForCurrent()
+    ? `<p class="empty sync-note" role="status">⏳ Tu marca quedó guardada en este dispositivo y se está subiendo al Top; si falla, se reintentará automáticamente.</p>`
+    : "";
+};
 function scheduleSyncRetry(epoch) {
-  if (syncRetryCount >= 4) return; // reintentos con espera creciente, sin martillar
-  const delayMs = [4000, 10000, 20000, 40000][syncRetryCount++];
+  // Reintentos con espera creciente y tope de 60 s, sin rendirse mientras
+  // la página siga abierta. La cola en localStorage cubre recargas/cierres;
+  // el evento online y abrir el Top también disparan otro intento.
+  const delays = [3000, 8000, 15000, 30000, 60000];
+  const delayMs = delays[Math.min(syncRetryCount++, delays.length - 1)];
   clearTimeout(syncRetryTimer);
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   syncRetryTimer = setTimeout(() => {
     if (epoch === accountEpoch && access !== "choose") syncLeaderboard();
   }, delayMs);
@@ -2189,13 +2259,20 @@ function restValue(v) {
   if ("arrayValue" in v) return (v.arrayValue?.values || []).map(restValue);
   return null;
 }
+function leaderboardTopQuery(fb) {
+  const col = fb.fsMod.collection(fb.db, "leaderboard");
+  // La fuente del Top para TODOS es leaderboard público. Se piden las 100
+  // marcas mayores ya ordenadas por Firestore (un limit sin orderBy podría
+  // dejar fuera a un jugador alto si la colección crece); el cliente vuelve
+  // a ordenar/deduplicar y siempre inserta tu fila en su posición real.
+  return typeof fb.fsMod.orderBy === "function"
+    ? fb.fsMod.query(col, fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(100))
+    : fb.fsMod.query(col, fb.fsMod.limit(100));
+}
 async function fetchLeaderboardSdk(forceFresh = false) {
   const fb = await firebaseReady();
   if (!fb) throw new Error("Firebase no disponible");
-  // Colección completa (hasta 100) SIN orderBy: orderBy("best") excluiría
-  // documentos sin campo best. Se ordena en el cliente, mayor a menor.
-  const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
-    fb.fsMod.limit(100));
+  const q = leaderboardTopQuery(fb);
   // forceFresh («↻ Actualizar» / respaldo): lectura directo del servidor,
   // sin la caché local de Firestore.
   const snap = (forceFresh && typeof fb.fsMod.getDocsFromServer === "function")
@@ -2248,7 +2325,7 @@ async function fetchUsersTopRows(forceFresh = false) {
 async function fetchLeaderboardRest() {
   const projectId = window.RACHA_FIREBASE_CONFIG?.projectId || "racha-infinita";
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
-    `/databases/(default)/documents/leaderboard?pageSize=100`;
+    `/databases/(default)/documents/leaderboard?pageSize=100&orderBy=best%20desc`;
   const res = await fetch(url, { cache: "no-store",
     headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`REST leaderboard ${res.status}`);
@@ -2424,8 +2501,7 @@ async function startLeaderboardLive() {
       catch { return d.data(); }
     };
     if (!topLiveLbUnsub) {
-      const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
-        fb.fsMod.limit(100));
+      const q = leaderboardTopQuery(fb);
       topLiveLbUnsub = fb.fsMod.onSnapshot(q, (snap) => {
         leaderboardToken++; // invalida una carga fetch más vieja en curso
         topLiveLbRows = snap.docs.map((d) =>
@@ -2650,11 +2726,15 @@ async function loadCloudProgressNow({ notify = false } = {}) {
 function registerCloudAccount(options = {}) {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
   loadCloudProgress(options);
+  // Al entrar/recargar/reconectar también salen los comentarios en cola de
+  // esta cuenta; syncLeaderboard procesa la cola persistente del Top.
+  flushPendingComments({ quiet: true });
   return syncLeaderboard();
 }
 let syncChain = Promise.resolve(), syncPromise = null, syncKey = "", syncPending = null;
 function syncLeaderboard(options = {}) {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
+  queueLeaderboardSync(options.reason || "sync");
   const key = accountEpoch + ":" + accountId();
   if (syncPromise && syncKey === key) { syncPending = options; return syncPromise; }
   const run = () => syncLeaderboardNow(options);
@@ -2673,12 +2753,14 @@ async function syncLeaderboardNow(options = {}) {
     if (epoch !== accountEpoch) return false; // cambió la cuenta
     if (!session?.user) {
       // Sin sesión Firebase utilizable (p. ej. Google sin sesión restaurada ni
-      // credencial fresca): avisar en el Top en vez de fallar en silencio.
+      // credencial fresca): la marca queda en cola persistente y se avisa en
+      // el Top; al reconectar/recargar/volver online se reintenta sola.
       console.warn("[Racha] syncLeaderboard: sin sesión Firebase para", access);
+      markPendingLeaderboardAttempt({ code: "auth/no-session" });
       if (access === "google") { googleNeedsReconnect = true; renderAuth(); }
       setSyncError(access === "google"
-        ? "No se pudo subir tu marca: en Perfil toca «Reconectar Google» para sincronizar tu progreso."
-        : "No se pudo subir tu marca, reintentando…", epoch);
+        ? "Tu marca quedó guardada en este dispositivo: en Perfil toca «Reconectar Google» y se subirá al Top automáticamente."
+        : "Tu marca quedó guardada en este dispositivo y se reintentará subir al Top automáticamente.", epoch);
       return false;
     }
     const { fb, user } = session;
@@ -2712,12 +2794,16 @@ async function syncLeaderboardNow(options = {}) {
     // Si otro dispositivo cambió nombre/foto hace poco, se adopta antes de
     // subir para no pisarlo con la copia local vieja.
     if (sameUser) adoptCloudCustomization(userData);
-    const best = Math.max(S.best,
+    const pending = pendingLeaderboardForCurrent();
+    const best = Math.max(S.best, Number(pending?.best) || 0,
       sameLb ? Number(lbData?.best) || 0 : 0,
       sameUser ? Number(userData?.progress?.best) || 0 : 0);
-    const streak = Math.max(S.bestStreak, sameLb ? Number(lbData?.streak) || 0 : 0);
-    const level = Math.max(S.bestLevel, sameLb ? Number(lbData?.level) || 1 : 1);
-    const games = Math.max(S.games, sameLb ? Number(lbData?.games) || 0 : 0);
+    const streak = Math.max(S.bestStreak, Number(pending?.streak) || 0,
+      sameLb ? Number(lbData?.streak) || 0 : 0);
+    const level = Math.max(S.bestLevel, Number(pending?.level) || 1,
+      sameLb ? Number(lbData?.level) || 1 : 1);
+    const games = Math.max(S.games, Number(pending?.games) || 0,
+      sameLb ? Number(lbData?.games) || 0 : 0);
     S.best = best; S.bestStreak = streak; S.bestLevel = level; S.games = games;
     progressSet("updatedAt", Date.now());
     saveProgress(false);
@@ -2729,30 +2815,46 @@ async function syncLeaderboardNow(options = {}) {
     const intIn = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.floor(Number(v) || 0)));
     const metaOrNull = (m) => (m && typeof m === "object" && !Array.isArray(m)) ? m : null;
     const name = clip(displayName(), 24);
-    const photo = fitImg(profilePhotoUrl(), 409600, fitImg(user.photoURL, 409600));
-    const banner = fitImg(customBanner, 614400);
+    const photo = safeImgSrc(fitImg(profilePhotoUrl(), 409600,
+      fitImg(user.photoURL, 409600)));
+    const banner = safeImgSrc(fitImg(customBanner, 614400));
     // Sesión válida en el proyecto nuevo: el aviso de reconectar ya no aplica.
     if (access === "google" && googleNeedsReconnect) {
       googleNeedsReconnect = false; renderAuth();
     }
     let lbError = null, userError = null;
     if (best > 0) {
+      // Payload cerrado según reglas vigentes de leaderboard. No mandar
+      // campos extra (p. ej. lastPlayed) ni metas nulas: una lista cerrada
+      // o una validación `is map` rechazaría TODA la fila pública.
+      const lbPayload = {
+        name, displayName: clip(customName, 24),
+        guestName: access === "guest" ? clip(guestName, 24) : "",
+        accountType, photo, banner,
+        best: intIn(best, 0, 1000000), streak: intIn(streak, 0, 100000),
+        level: intIn(level, 1, 10000), games: intIn(games, 0, 1000000),
+        coins: intIn(S.coins, 0, 1000000),
+        updatedAt: fb.fsMod.serverTimestamp()
+      };
+      const photoMeta = cleanPhotoMeta(customPhotoMeta);
+      const bannerMeta = cleanPhotoMeta(customBannerMeta);
+      if (photoMeta) lbPayload.photoMeta = photoMeta;
+      if (bannerMeta) lbPayload.bannerMeta = bannerMeta;
+      // Las reacciones que te pusieron se conservan al sincronizar.
+      if (lbData?.reactions && typeof lbData.reactions === "object" &&
+          !Array.isArray(lbData.reactions) &&
+          Object.keys(lbData.reactions).length)
+        lbPayload.reactions = lbData.reactions;
       try {
-        await fb.fsMod.setDoc(lbRef, {
-          name, displayName: clip(customName, 24),
-          guestName: access === "guest" ? clip(guestName, 24) : "",
-          accountType, photo, photoMeta: metaOrNull(customPhotoMeta),
-          banner, bannerMeta: metaOrNull(customBannerMeta),
-          best: intIn(best, 0, 1000000), streak: intIn(streak, 0, 100000),
-          level: intIn(level, 1, 10000), games: intIn(games, 0, 1000000),
-          lastPlayed: snapshot.lastPlayed || null,
-          // Las reacciones que te pusieron se conservan al sincronizar.
-          ...((lbData?.reactions && typeof lbData.reactions === "object" &&
-              Object.keys(lbData.reactions).length)
-            ? { reactions: lbData.reactions } : {}),
-          updatedAt: fb.fsMod.serverTimestamp()
-        }); // sin merge: documento limpio, solo campos permitidos
-      } catch (err) { lbError = err; console.warn("[Racha] sync leaderboard", err); }
+        await fb.fsMod.setDoc(lbRef, lbPayload); // sin merge: documento limpio
+        clearPendingLeaderboard(); // solo se borra la cola tras confirmación
+      } catch (err) {
+        lbError = err;
+        markPendingLeaderboardAttempt(err);
+        console.warn("[Racha] sync leaderboard", err);
+      }
+    } else {
+      clearPendingLeaderboard(); // sin puntos aún no hay fila pública que subir
     }
     if (epoch !== accountEpoch) return false;
     // Progreso completo en la nube por usuario (Google o invitado con
@@ -2778,7 +2880,7 @@ async function syncLeaderboardNow(options = {}) {
     if (epoch !== accountEpoch) return false;
     rememberCloudUid(user.uid);
     if (lbError) {
-      setSyncError("No se pudo subir tu marca, reintentando…", epoch);
+      setSyncError("No se pudo subir tu marca todavía: quedó guardada en este dispositivo y se reintentará automáticamente.", epoch);
       return false;
     }
     clearSyncError(); // la subida funcionó: el aviso se quita
@@ -2787,8 +2889,10 @@ async function syncLeaderboardNow(options = {}) {
     return true;
   } catch (err) {
     console.warn("[Racha] syncLeaderboard", err);
-    if (epoch === accountEpoch)
-      setSyncError("No se pudo subir tu marca, reintentando…", epoch);
+    if (epoch === accountEpoch) {
+      markPendingLeaderboardAttempt(err);
+      setSyncError("No se pudo subir tu marca todavía: quedó guardada en este dispositivo y se reintentará automáticamente.", epoch);
+    }
     return false; /* sin red o sin permisos: el juego sigue, pero se avisa y reintenta */
   }
 }
@@ -2809,6 +2913,55 @@ let commentsCache = [], commentsLoaded = false, commentsUnsub = null;
 let commentsError = "", commentSending = false, openReactionPaletteFor = null;
 let commentsTargetUid = null, commentsToken = 0, commentDraft = "";
 const canComment = () => access === "google" || (access === "guest" && !!guestName.trim());
+/* Cola persistente de comentarios: se guarda en localStorage ANTES de
+   intentar publicar, con ID determinista. Si falla la red, se cierra la
+   página o falta reconectar Google, el texto no se pierde y se reintenta
+   al recargar, volver online, entrar a la cuenta o abrir el perfil. El
+   mismo ID evita duplicados si Firestore aceptó pero se perdió la respuesta. */
+const PENDING_COMMENTS_KEY = "pendingComments";
+function pendingCommentsQueue() {
+  const list = store.get(PENDING_COMMENTS_KEY, []);
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  return Array.isArray(list)
+    ? list.filter((x) => x && x.id && x.accountId && x.targetUid && x.text &&
+        !(x.status === "confirmed" && Number(x.confirmedAt) > 0 &&
+          Number(x.confirmedAt) < cutoff))
+    : [];
+}
+function savePendingCommentsQueue(list) {
+  if (list.length) store.set(PENDING_COMMENTS_KEY, list.slice(-50));
+  else store.remove(PENDING_COMMENTS_KEY);
+}
+function upsertPendingComment(entry) {
+  const list = pendingCommentsQueue();
+  const idx = list.findIndex((x) => x.id === entry.id);
+  if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+  else list.push(entry);
+  savePendingCommentsQueue(list);
+  return list.find((x) => x.id === entry.id);
+}
+function updatePendingComment(id, patch) {
+  const list = pendingCommentsQueue().map((x) =>
+    x.id === id ? { ...x, ...patch } : x);
+  savePendingCommentsQueue(list);
+  return list.find((x) => x.id === id) || null;
+}
+function removePendingComments(ids) {
+  const drop = new Set(ids);
+  savePendingCommentsQueue(pendingCommentsQueue().filter((x) => !drop.has(x.id)));
+}
+function pendingCommentsForTarget(targetUid) {
+  if (!targetUid || access === "choose") return [];
+  return pendingCommentsQueue().filter((x) =>
+    x.accountId === accountId() && x.targetUid === targetUid);
+}
+function makeCommentId() {
+  try {
+    if (crypto?.randomUUID) return "c-" + crypto.randomUUID();
+  } catch {}
+  return `c-${Date.now().toString(36)}-${rand(1e9).toString(36)}-${rand(1e9).toString(36)}`;
+}
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function relativeTime(ts) {
   if (!ts) return "ahora";
   const diff = Date.now() - ts;
@@ -2896,21 +3049,33 @@ function reactionPerson(uid, reaction, comment, myUid) {
 function renderComments() {
   const list = $("commentsList");
   if (!list) return;
-  if (commentsError && !commentsCache.length) {
-    list.innerHTML = `<p class="empty">⚠️ ${esc(commentsError)}</p>`;
-    return;
-  }
-  if (!commentsLoaded) {
-    list.innerHTML = `<p class="empty">Cargando comentarios…</p>`;
-    return;
-  }
-  if (!commentsCache.length) {
+  const serverIds = new Set(commentsCache.map((c) => c.id));
+  const pending = pendingCommentsForTarget(commentsTargetUid)
+    .filter((x) => !serverIds.has(x.id))
+    .map((x) => ({ id: x.id, uid: x.uid || storedCloudUid(), targetUid: x.targetUid,
+      name: x.name, photo: x.photo, text: x.text, reactions: {},
+      createdAtMs: Number(x.createdAtClient) || Date.now(),
+      pendingStatus: x.status === "confirmed" ? "confirmed" : "pending" }));
+  const combined = [...commentsCache, ...pending]
+    .sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
+  if (!combined.length) {
+    if (commentsError) {
+      list.innerHTML = `<p class="empty">⚠️ ${esc(commentsError)}</p>`;
+      return;
+    }
+    if (!commentsLoaded) {
+      list.innerHTML = `<p class="empty">Cargando comentarios…</p>`;
+      return;
+    }
     list.innerHTML = `<p class="empty">Aún no hay comentarios en este perfil. ¡Sé el primero! 💬</p>`;
     return;
   }
   const myUid = storedCloudUid();
+  const statusNote = commentsError
+    ? `<p class="empty">⚠️ ${esc(commentsError)}</p>`
+    : (!commentsLoaded ? `<p class="empty">Cargando comentarios…</p>` : "");
   // Cronológico: el más viejo arriba, el más nuevo abajo (como un chat).
-  list.innerHTML = [...commentsCache].reverse().map((c) => {
+  list.innerHTML = statusNote + [...combined].reverse().map((c) => {
     const reactions = (c.reactions && typeof c.reactions === "object") ? c.reactions : {};
     // Solo las reacciones ya puestas, agrupadas por emoji con quién las puso.
     const groups = new Map();
@@ -2936,17 +3101,22 @@ function renderComments() {
         COMMENT_REACTIONS.map((e) =>
           `<button type="button" class="reaction-btn${mine === e ? " mine" : ""}" data-react="${esc(c.id)}" data-emoji="${e}" aria-pressed="${mine === e}" title="${mine === e ? "Quitar tu reacción" : "Reaccionar con " + e}">${e}</button>`).join("") +
         `</div>` : "";
+    const pendingNote = c.pendingStatus === "confirmed"
+      ? `<span class="comment-time">✅ Publicado</span>`
+      : c.pendingStatus === "pending"
+        ? `<span class="comment-time">⏳ Guardado, subiendo…</span>` : "";
     return `<article class="comment" data-id="${esc(c.id)}">` +
       avatarHtml(safeImgSrc(c.photo), c.photoMeta) +
       `<div class="comment-main">` +
         `<div class="comment-head"><strong>${esc(c.name || "Jugador")}</strong>` +
-        `<span class="comment-time">${esc(relativeTime(c.createdAtMs))}</span>` +
-        ((isMine || isAdmin()) ? `<button type="button" class="comment-delete" data-delete="${esc(c.id)}" aria-label="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}" title="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}">🗑️</button>` : "") +
+        `<span class="comment-time">${esc(relativeTime(c.createdAtMs))}</span>` + pendingNote +
+        ((!c.pendingStatus && (isMine || isAdmin())) ? `<button type="button" class="comment-delete" data-delete="${esc(c.id)}" aria-label="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}" title="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}">🗑️</button>` : "") +
         `</div>` +
         `<p class="comment-text">${esc(c.text || "")}</p>` +
-        `<div class="reaction-row">` + placedHtml +
-          `<button type="button" class="reaction-add" data-palette="${esc(c.id)}" aria-expanded="${paletteOpen}">${paletteOpen ? "✕ Cerrar" : "😊 Reaccionar"}</button>` +
-        `</div>` + paletteHtml +
+        (c.pendingStatus ? "" :
+          `<div class="reaction-row">` + placedHtml +
+            `<button type="button" class="reaction-add" data-palette="${esc(c.id)}" aria-expanded="${paletteOpen}">${paletteOpen ? "✕ Cerrar" : "😊 Reaccionar"}</button>` +
+          `</div>` + paletteHtml) +
       `</div></article>`;
   }).join("");
   list.querySelectorAll("[data-palette]").forEach((btn) =>
@@ -2961,7 +3131,11 @@ function renderComments() {
 }
 async function startComments(targetUid) {
   if (!targetUid) return;
-  if (commentsTargetUid === targetUid && commentsUnsub) { renderComments(); return; }
+  if (commentsTargetUid === targetUid && commentsUnsub) {
+    renderComments();
+    flushPendingComments({ quiet: true });
+    return;
+  }
   const token = ++commentsToken;
   if (commentsUnsub) { try { commentsUnsub(); } catch {} commentsUnsub = null; }
   commentsTargetUid = targetUid;
@@ -2982,11 +3156,14 @@ async function startComments(targetUid) {
       return;
     }
     // Solo where + limit (sin orderBy): no exige índice compuesto;
-    // se ordena en el cliente por fecha.
+    // se ordena en el cliente por fecha. Límite amplio para que los
+    // comentarios recientes de ese jugador no queden fuera por azar.
     const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "comments"),
-      fb.fsMod.where("targetUid", "==", targetUid), fb.fsMod.limit(100));
+      fb.fsMod.where("targetUid", "==", targetUid), fb.fsMod.limit(500));
     commentsUnsub = fb.fsMod.onSnapshot(q, (snap) => {
       if (token !== commentsToken) return;
+      // Si el snapshot ya trae un comentario en cola, la copia local sobra.
+      removePendingComments(snap.docs.map((d) => d.id));
       commentsCache = snap.docs.map((d) => {
         let data;
         try { data = d.data({ serverTimestamps: "estimate" }); }
@@ -3004,6 +3181,7 @@ async function startComments(targetUid) {
       commentsError = "No se pudieron cargar los comentarios. Revisa tu conexión.";
       renderComments();
     });
+    flushPendingComments({ quiet: true }); // abrir el perfil reintenta la cola
   } catch (err) {
     console.warn("[Racha] startComments", err);
     if (token !== commentsToken) return;
@@ -3011,54 +3189,171 @@ async function startComments(targetUid) {
     renderComments();
   }
 }
-async function commentSession() {
+async function commentSession({ quiet = false } = {}) {
   if (!canComment()) {
-    setCommentMsg("⚠️ Entra con Google o como invitado con nombre para participar.");
-    showPanel("profile");
+    if (!quiet) {
+      setCommentMsg("⚠️ Entra con Google o como invitado con nombre para participar.");
+      showPanel("profile");
+    }
     return null;
   }
   const session = await firebaseUser();
   if (!session?.user) {
-    setCommentMsg( access === "google"
-      ? "⚠️ En Perfil toca «Reconectar Google» para comentar."
-      : "⚠️ No se pudo conectar. Revisa tu internet e inténtalo de nuevo.");
+    if (access === "google" && !googleNeedsReconnect) {
+      googleNeedsReconnect = true; renderAuth();
+    }
+    if (!quiet) setCommentMsg(access === "google"
+      ? "⚠️ Tu comentario quedó guardado: en Perfil toca «Reconectar Google» y se publicará automáticamente."
+      : "⚠️ Tu comentario quedó guardado en este dispositivo y se publicará al recuperar conexión.");
     return null;
   }
   return session;
+}
+let commentFlushPromise = null;
+function flushPendingComments(options = {}) {
+  if (commentFlushPromise) {
+    // Si se comentó mientras otro flush corría, encadena otro pase para que
+    // la entrada nueva también se intente en esta misma acción.
+    const again = () => flushPendingComments(options);
+    return commentFlushPromise.then(again, again);
+  }
+  commentFlushPromise = flushPendingCommentsNow(options)
+    .finally(() => { commentFlushPromise = null; });
+  return commentFlushPromise;
+}
+async function flushPendingCommentsNow({ quiet = false, maxAttempts = 1 } = {}) {
+  if (!window.RACHA_FIREBASE_CONFIG || !canComment()) return false;
+  const mine = () => pendingCommentsQueue().filter((x) =>
+    x.accountId === accountId() && x.status !== "confirmed");
+  if (!mine().length) return true;
+  const epoch = accountEpoch;
+  const session = await commentSession({ quiet });
+  if (!session || epoch !== accountEpoch) return false;
+  const { fb, user } = session;
+  let allOk = true;
+  for (const queued of mine()) {
+    if (epoch !== accountEpoch) return false;
+    let entry = queued;
+    let done = false;
+    for (let attempt = 0; attempt < Math.max(1, maxAttempts) && !done; attempt++) {
+      if (attempt > 0) await sleepMs([900, 2500, 5000][Math.min(attempt - 1, 2)]);
+      try {
+        const ref = fb.fsMod.doc(fb.db, "comments", entry.id);
+        // Si un intento anterior sí creó el doc pero se perdió la respuesta,
+        // no se reescribe (las reglas solo dejan actualizar reactions):
+        // se comprueba y se marca confirmado con el mismo ID, sin duplicar.
+        if ((Number(entry.attempts) || 0) > 0 && typeof fb.fsMod.getDoc === "function") {
+          const prev = await fb.fsMod.getDoc(ref);
+          if (prev.exists()) {
+            const data = prev.data() || {};
+            if (data.uid === user.uid && data.targetUid === entry.targetUid &&
+                data.text === entry.text) {
+              entry = updatePendingComment(entry.id, {
+                uid: user.uid, status: "confirmed", confirmedAt: Date.now(),
+                lastError: "" }) || entry;
+              done = true;
+              break;
+            }
+          }
+        }
+        entry = updatePendingComment(entry.id, {
+          uid: user.uid, attempts: (Number(entry.attempts) || 0) + 1,
+          lastAttemptAt: Date.now() }) || entry;
+        const rawPhoto = entry.photo || profilePhotoUrl() || user.photoURL || "";
+        // Payload cerrado según reglas de comments: solo estos campos.
+        await fb.fsMod.setDoc(ref, {
+          uid: user.uid,
+          targetUid: String(entry.targetUid).slice(0, 128),
+          name: String(entry.name || displayName()).slice(0, 24),
+          photo: rawPhoto.length <= 409600 ? safeImgSrc(rawPhoto) : "",
+          text: String(entry.text).slice(0, COMMENT_MAX),
+          createdAt: fb.fsMod.serverTimestamp(),
+          reactions: {}
+        });
+        entry = updatePendingComment(entry.id, {
+          uid: user.uid, status: "confirmed", confirmedAt: Date.now(),
+          lastError: "" }) || entry;
+        done = true;
+      } catch (err) {
+        console.warn("[Racha] flushPendingComments", err);
+        entry = updatePendingComment(entry.id, {
+          lastError: String(err?.code || err?.message || "comment-error").slice(0, 120)
+        }) || entry;
+      }
+    }
+    if (!done) allOk = false;
+    if (commentsTargetUid === entry.targetUid) renderComments();
+  }
+  return allOk;
 }
 async function sendComment() {
   if (commentSending || !commentsTargetUid) return;
   const input = $("commentInput");
   if (!input) return;
+  const targetUid = commentsTargetUid;
   const text = input.value.trim().slice(0, COMMENT_MAX);
   if (!text) { setCommentMsg("⚠️ Escribe algo primero."); return; }
+  if (!canComment()) {
+    commentDraft = input.value; // el texto no se pierde al ir a Perfil
+    setCommentMsg("⚠️ Entra con Google o como invitado con nombre para comentar.");
+    showPanel("profile");
+    return;
+  }
   commentSending = true;
   const sendBtn = $("commentSend");
-  if (sendBtn) sendBtn.disabled = true;
+  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Guardando…"; }
   try {
-    const session = await commentSession();
-    if (!session) return;
-    const { fb, user } = session;
-    const rawPhoto = profilePhotoUrl() || user.photoURL || "";
-    await fb.fsMod.addDoc(fb.fsMod.collection(fb.db, "comments"), {
-      uid: user.uid, targetUid: commentsTargetUid,
-      name: displayName().slice(0, 24),
+    const rawPhoto = profilePhotoUrl() || "";
+    // Reusar la misma entrada si este texto ya estaba en cola para este
+    // jugador: reintentar nunca crea un duplicado.
+    const existing = pendingCommentsQueue().find((x) =>
+      x.accountId === accountId() && x.targetUid === targetUid &&
+      x.text === text && x.status !== "confirmed");
+    const entry = upsertPendingComment(existing ? {
+      ...existing, name: displayName().slice(0, 24),
+      photo: rawPhoto.length <= 200000 ? safeImgSrc(rawPhoto) : existing.photo || ""
+    } : {
+      id: makeCommentId(), accountId: accountId(), uid: storedCloudUid(),
+      targetUid, name: displayName().slice(0, 24),
       photo: rawPhoto.length <= 200000 ? safeImgSrc(rawPhoto) : "",
-      text,
-      createdAt: fb.fsMod.serverTimestamp(), reactions: {}
+      text, createdAtClient: Date.now(), status: "pending",
+      attempts: 0, lastAttemptAt: 0, lastError: ""
     });
-    commentDraft = "";
-    input.value = "";
-    const count = $("commentCount");
-    if (count) count.textContent = `0/${COMMENT_MAX}`;
-    setCommentMsg("");
+    commentDraft = input.value;
+    renderComments(); // se ve al instante como ⏳ Guardado, subiendo…
+    setCommentMsg("⏳ Guardando tu comentario…");
+    await flushPendingComments({ maxAttempts: 3 });
+    const saved = pendingCommentsQueue().find((x) => x.id === entry.id);
+    const inSnapshot = commentsCache.some((c) => c.id === entry.id);
+    if (saved?.status === "confirmed" || inSnapshot) {
+      if (commentsTargetUid === targetUid) {
+        const currentInput = $("commentInput");
+        if (currentInput && currentInput.value.trim() === text) currentInput.value = "";
+        if (commentDraft.trim() === text) commentDraft = "";
+        const count = $("commentCount");
+        if (count) count.textContent = `0/${COMMENT_MAX}`;
+        setCommentMsg("✅ Comentario publicado.");
+        renderComments();
+      }
+    } else if (commentsTargetUid === targetUid) {
+      // Falla clara y texto conservado en la caja y en la cola persistente.
+      commentDraft = input.value;
+      setCommentMsg(access === "google" && googleNeedsReconnect
+        ? "⚠️ Comentario guardado en este dispositivo: toca «Reconectar Google» en Perfil y se publicará solo. Tu texto no se perdió."
+        : "⚠️ No se pudo publicar todavía: quedó guardado en este dispositivo y se reintentará automáticamente. Tu texto no se perdió.");
+      renderComments();
+    }
   } catch (err) {
     console.warn("[Racha] sendComment", err);
-    setCommentMsg("⚠️ No se pudo publicar tu comentario. Inténtalo de nuevo.");
+    if (commentsTargetUid === targetUid) {
+      commentDraft = input.value;
+      setCommentMsg("⚠️ No se pudo publicar todavía: quedó guardado en este dispositivo y se reintentará automáticamente. Tu texto no se perdió.");
+      renderComments();
+    }
   } finally {
     commentSending = false;
     const btn = $("commentSend");
-    if (btn) btn.disabled = false;
+    if (btn) { btn.disabled = false; btn.textContent = "Comentar"; }
   }
 }
 async function toggleReaction(commentId, emoji) {
@@ -3071,18 +3366,19 @@ async function toggleReaction(commentId, emoji) {
     const comment = target = commentsCache.find((c) => c.id === commentId);
     const current = reactionOf(comment?.reactions?.[user.uid]).emoji;
     prevReactions = comment ? { ...(comment.reactions || {}) } : null;
+    const rawPhoto = profilePhotoUrl() || user.photoURL || "";
+    const myReaction = { emoji, name: displayName().slice(0, 24),
+      photo: rawPhoto.length <= 200000 ? safeImgSrc(rawPhoto) : "" };
     // Optimista: se marca al instante; onSnapshot confirma el conteo real.
     if (comment) {
       comment.reactions = { ...(comment.reactions || {}) };
       if (current === emoji) delete comment.reactions[user.uid];
-      else comment.reactions[user.uid] = { emoji, name: displayName(),
-        photo: safeImgSrc(profilePhotoUrl() || user.photoURL || "") };
+      else comment.reactions[user.uid] = myReaction;
       openReactionPaletteFor = null;
       renderComments();
     }
     await fb.fsMod.updateDoc(fb.fsMod.doc(fb.db, "comments", commentId), {
-      ["reactions." + user.uid]: current === emoji ? fb.fsMod.deleteField()
-        : { emoji, name: displayName(), photo: safeImgSrc(profilePhotoUrl() || user.photoURL || "") }
+      ["reactions." + user.uid]: current === emoji ? fb.fsMod.deleteField() : myReaction
     });
     setCommentMsg("");
   } catch (err) {
@@ -3479,10 +3775,10 @@ const MANUAL_GENERAL = [
     win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu cuenta se registra en la nube en cuanto entras (aunque aún no juegues) y tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
-    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
+    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos. Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso. Con 😊 reaccionas a cualquier jugador del top (una reacción por usuario, la tuya en dorado; toca la misma otra vez para quitarla)." },
   { icon:"💬", name:"Comentarios y reacciones", how:"Cada jugador tiene sus comentarios dentro de su perfil en el 🌎 Top global (toca su fila; en PC también con clic derecho): se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
-    win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Borra tu propio comentario con 🗑️ cuando quieras.",
+    win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Verás «⏳ Guardado, subiendo…» y luego «✅ Publicado»; si falla la conexión, el texto queda guardado en este dispositivo y se reintenta solo sin duplicarse. Borra tu propio comentario con 🗑️ cuando quieras.",
     controls:"En cada comentario y en cada jugador solo se ven las reacciones ya puestas, con la foto y el nombre de quien las puso. Toca 😊 para abrir la paleta (❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀), elige una y toca la misma otra vez para quitarla. Solo una reacción por usuario; la tuya queda marcada en dorado." },
   { icon:"📬", name:"Feedback para SoyMr", how:"En 👤 Perfil, debajo de tu banner, está la sección 💬 Feedback: cuéntale a SoyMr qué te gustó, qué falló o qué juego quieres ver.",
     win:"Envía con Google o como invitado con nombre (máx. 500 caracteres): Enter envía y Shift+Enter hace salto de línea. Tu mensaje le llega a SoyMr para tomarlo en cuenta.",
@@ -3547,10 +3843,12 @@ document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("cl
   if (btn.dataset.tab === "admin" && !isAdmin()) return;
   showPanel(btn.dataset.tab);
   if (btn.dataset.tab === "top") {
-    // Al abrir el Top se sube tu marca (Google o invitado) y luego se lee la
-    // tabla completa con todos los que ya jugaron.
-    if (access !== "choose") syncLeaderboard().then(() => renderLeaderboard());
-    else renderLeaderboard();
+    // Al abrir el Top se procesa tu cola persistente (Google o invitado) y
+    // luego se lee leaderboard público completo, también sin sesión.
+    if (access !== "choose") {
+      flushPendingComments({ quiet: true });
+      syncLeaderboard({ reason: "open-top" }).then(() => renderLeaderboard());
+    } else renderLeaderboard();
   }
   if (btn.dataset.tab === "manual") renderManual();
   if (btn.dataset.tab === "admin") renderAdmin();
@@ -3560,7 +3858,10 @@ $("refreshTop").addEventListener("click", async () => {
   if (btn.disabled) return;
   btn.disabled = true; btn.classList.add("spinning"); btn.textContent = "↻ Actualizando…";
   try {
-    if (access !== "choose") await syncLeaderboard({ render:false });
+    if (access !== "choose") {
+      flushPendingComments({ quiet: true });
+      await syncLeaderboard({ render:false, reason: "refresh-top" });
+    }
     await renderLeaderboard({ forceFresh: true }); // lectura fresca, sin caché
     toast("🌎 Top actualizado");
   } finally {
@@ -3586,11 +3887,16 @@ document.addEventListener("visibilitychange", () => {
   clearTimeout(cloudSyncTimer);
   syncLeaderboard({ render:false });
 });
-// Al recuperar conexión se reintenta subir la marca y se refresca el Top.
+// Al recuperar conexión se procesan ambas colas persistentes y se
+// refresca el Top público (también para un visitante sin sesión).
 window.addEventListener("online", () => {
-  if (access === "choose") return;
   syncRetryCount = 0;
-  syncLeaderboard().then(() => {
+  if (access === "choose") {
+    if (!$("panel-top").classList.contains("hidden")) renderLeaderboard({ forceFresh: true });
+    return;
+  }
+  flushPendingComments({ quiet: true });
+  syncLeaderboard({ reason: "online" }).then(() => {
     if (!$("panel-top").classList.contains("hidden")) renderLeaderboard();
   });
 });
