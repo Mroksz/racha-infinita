@@ -66,6 +66,8 @@ Debajo del top está **💬 Comentarios**, en vivo: cada comentario muestra foto
 
 En **👤 Perfil → Personaliza tu perfil** cada usuario (Google o invitado) puede cambiar su nombre visible, subir foto/GIF y poner su **🖼️ banner** (imagen o GIF, editor rectangular 3:1 con arrastre + zoom/pinza; imagen comprimida ~900×300, GIF animado hasta 300 KB con `bannerMeta`). El banner se muestra en el perfil y en la tarjeta de estadísticas (no en la fila del top), y se sincroniza a Firestore en `users` y `leaderboard` (`banner`/`bannerMeta`), separado por cuenta como la foto.
 
+En **👤 Perfil**, debajo del banner, está **💬 Feedback**: cuentas de Google e invitados con nombre pueden enviarle a SoyMr ideas, fallos o pedidos (máx. 500 caracteres, **Enter envía**, Shift+Enter = salto de línea; sin sesión/nombre se invita a entrar). Al enviar se muestra «¡Gracias! Tu feedback le llega a SoyMr 📬» y el mensaje se guarda en la colección `feedback` de Firestore (`uid`, `name`, `text`, `createdAt`), desde donde el motor de avisos se lo manda por correo a SoyMr.
+
 ### Firebase (ya conectado)
 
 El proyecto `racha-infinita` ya está creado con Authentication (Google + anónimo para invitados), Firestore en modo producción y `racha.soymr.fun` como dominio autorizado; el `firebaseConfig` público vive en `config.js`. Las reglas de Firestore permiten lectura pública de `leaderboard` y `comments`, escritura de cada quien en su propio documento, reacciones de cualquier usuario autenticado sobre comentarios y borrado solo del comentario propio; `users` es privado (dueño/admin) y nunca guarda correos en claro. Regla base de la tabla:

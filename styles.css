@@ -461,6 +461,19 @@ body.pc .foot{padding:9px 22px 14px}
 .customize-box .name-input{margin-top:0;text-align:left}
 .customize-note{color:var(--muted);font-size:.82rem;line-height:1.4;margin:8px 0 0}
 .customize-msg{color:#86efac;font-size:.88rem;min-height:1.2em;margin:10px 0 0}
+.feedback-box{margin:14px 0;padding:16px;border:1px solid rgba(255,255,255,.16);border-radius:18px;background:rgba(255,255,255,.05);text-align:left}
+.feedback-box>strong{display:block;margin-bottom:6px}
+.feedback-note{color:var(--muted);font-size:.88rem;line-height:1.45;margin:0 0 12px}
+.feedback-box textarea{width:100%;box-sizing:border-box;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;border-radius:14px;padding:11px 13px;font:inherit;font-size:.95rem;resize:vertical;min-height:76px;outline:none}
+.feedback-box textarea:focus{border-color:var(--cyan)}
+.feedback-box textarea::placeholder{color:var(--muted)}
+.feedback-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
+#feedbackCount{color:var(--muted);font-size:.78rem;font-weight:800}
+.feedback-send{background:linear-gradient(90deg,var(--accent),var(--pink));border-color:transparent}
+.feedback-send:disabled{opacity:.55;cursor:wait}
+.feedback-invite{color:var(--muted);font-size:.9rem;line-height:1.5;margin:0}
+.feedback-msg{color:#86efac;font-size:.88rem;min-height:1.2em;margin:10px 0 0}
+.feedback-msg:empty{min-height:0;margin:0}
 .photo-editor{margin-top:16px;text-align:center}
 .crop-stage{position:relative;width:220px;height:220px;max-width:80vw;aspect-ratio:1;margin:0 auto;border-radius:50%;overflow:hidden;border:3px solid var(--cyan);background:#191927;touch-action:none;cursor:grab}
 .crop-stage:active{cursor:grabbing}
@@ -615,3 +628,30 @@ body.pc .mirror-opt .mirror-grid{width:min(96px,16vh)}
 .admin-action:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .admin-action-note{color:var(--muted);font-size:.86rem;margin:8px 0 0;min-height:1.1em}
 .admin-action-note:empty{min-height:0;margin:0}
+
+/* ---------- Cabecera de Perfil sin traslapes (móvil y PC) ----------
+   Antes foto + nombre + botones iban en una sola fila: los botones
+   nowrap comprimían el nombre, que se partía y se encimaba.
+   Ahora: fila 1 foto + nombre (una línea, ellipsis) + badge Admin;
+   fila 2 botones en su propia fila. */
+#authProfile{display:block;text-align:left}
+.profile-head{display:flex;align-items:center;gap:12px;min-width:0}
+.profile-meta{flex:1;min-width:0;display:flex;flex-direction:row;align-items:center;gap:8px}
+#profileName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admin-badge{flex:none;white-space:nowrap;font-size:.72rem;font-weight:900;line-height:1;
+  padding:5px 9px;border-radius:999px;color:#fbbf24;
+  background:rgba(251,191,36,.14);border:1px solid rgba(251,191,36,.5)}
+.profile-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.profile-actions .mini-btn{flex:1 1 140px;min-height:42px}
+.profile-actions .gis-btn-wrap{flex:1 1 100%}
+body.pc .profile-actions{justify-content:flex-start}
+body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
+.auth-box.has-banner .profile-head{align-items:flex-end}
+/* Tarjeta de jugador y detalle Admin: nombre en una línea con ellipsis,
+   badge sin encimarse y subtexto debajo. */
+.player-head{min-width:0}
+.player-head>strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.player-meta{flex:1;min-width:0}
+.player-name-row{display:flex;align-items:center;gap:8px;min-width:0}
+.player-name-row strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#authGuest>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

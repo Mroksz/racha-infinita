@@ -15,7 +15,7 @@
 <meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=20261226-5">
+<link rel="stylesheet" href="styles.css?v=20261226-8">
 </head>
 <body>
 <div class="phone" id="phone">
@@ -108,11 +108,15 @@
             <p class="auth-msg" id="authMsg" role="status"></p>
           </div>
           <div id="authProfile" class="hidden">
-            <span class="avatar-wrap profile-avatar"><img id="profilePhoto" alt="" referrerpolicy="no-referrer"><span class="avatar-fallback" id="profilePhotoFallback">👤</span></span>
-            <div class="profile-meta"><strong id="profileName"></strong></div>
-            <button id="googleReconnectBtn" class="mini-btn hidden" type="button">↻ Reconectar Google</button>
-            <div id="gisReconnectWrap" class="gis-btn-wrap hidden" aria-label="Botón oficial de Google para reconectar"></div>
-            <button id="signOutBtn" class="mini-btn" type="button">Cerrar sesión</button>
+            <div class="profile-head">
+              <span class="avatar-wrap profile-avatar"><img id="profilePhoto" alt="" referrerpolicy="no-referrer"><span class="avatar-fallback" id="profilePhotoFallback">👤</span></span>
+              <div class="profile-meta"><strong id="profileName"></strong><span class="admin-badge hidden" id="profileAdminBadge">🛡️ Admin</span></div>
+            </div>
+            <div class="profile-actions">
+              <button id="googleReconnectBtn" class="mini-btn hidden" type="button">↻ Reconectar Google</button>
+              <div id="gisReconnectWrap" class="gis-btn-wrap hidden" aria-label="Botón oficial de Google para reconectar"></div>
+              <button id="signOutBtn" class="mini-btn" type="button">Cerrar sesión</button>
+            </div>
           </div>
           <div id="authGuest" class="hidden">
             <span>👤 <strong id="guestNameLabel">Invitado</strong></span>
@@ -153,6 +157,19 @@
           </div>
           <p class="customize-msg" id="customMsg" role="status"></p>
         </div>
+        <section class="feedback-box" id="feedbackBox" aria-label="Feedback">
+          <strong>💬 Feedback</strong>
+          <p class="feedback-note">Cuéntale a SoyMr qué te gustó, qué falló o qué juego quieres ver. Tu mensaje le llega para tomarlo en cuenta.</p>
+          <div id="feedbackComposer">
+            <textarea id="feedbackInput" maxlength="500" rows="3" placeholder="Escribe tu feedback…"></textarea>
+            <div class="feedback-foot">
+              <span id="feedbackCount">0/500</span>
+              <button id="feedbackSend" class="mini-btn feedback-send" type="button">Enviar feedback</button>
+            </div>
+          </div>
+          <p class="feedback-invite hidden" id="feedbackInvite">Entra con Google o como invitado con nombre para enviar feedback.</p>
+          <p class="feedback-msg" id="feedbackMsg" role="status"></p>
+        </section>
         <div class="records" id="records"></div>
         <div class="profile-stats" id="profileStats"></div>
         <div class="history" id="history"></div>
@@ -210,7 +227,7 @@
     </div>
   </div>
 </div>
-<script src="config.js?v=20261226-5"></script>
-<script src="script.js?v=20261226-5"></script>
+<script src="config.js?v=20261226-8"></script>
+<script src="script.js?v=20261226-8"></script>
 </body>
 </html>

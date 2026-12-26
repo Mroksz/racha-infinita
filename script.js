@@ -1310,14 +1310,17 @@ function renderAuth() {
     ? `translate(${customPhotoMeta.tx * 100}%,${customPhotoMeta.ty * 100}%) scale(${customPhotoMeta.zoom})` : "";
   $("profilePhotoFallback").style.display = photoUrl ? "none" : "";
   if (access === "google" && profile) {
-    $("profileName").textContent = displayName() + (isAdmin() ? " 🛡️ Admin" : "");
+    $("profileName").textContent = displayName();
+    $("profileAdminBadge").classList.toggle("hidden", !isAdmin());
   } else {
     // Nada del usuario anterior queda visible al cerrar sesión / cambiar de cuenta.
     $("profileName").textContent = "";
+    $("profileAdminBadge").classList.add("hidden");
   }
   renderProfileBanner();
   renderCustomize();
   renderCommentComposer();
+  renderFeedbackComposer();
   if (commentsLoaded) renderComments();
   $("adminTab").classList.toggle("hidden", !isAdmin());
   if (!isAdmin()) {
@@ -1986,6 +1989,84 @@ function clearSyncError() {
   syncNotice = ""; syncRetryCount = 0; clearTimeout(syncRetryTimer);
   if (had && !$("panel-top").classList.contains("hidden")) renderLeaderboard();
 }
+// Fusiona dos filas del mismo jugador: manda la marca mayor y se conservan
+// foto/banner/nombre de la fila más completa. (Faltaba esta función: al
+// fusionar tu fila con la de la nube tronaba toda la tabla.)
+function mergeRow(a, b) {
+  const hi = (Number(b.best) || 0) > (Number(a.best) || 0) ? b : a;
+  const lo = hi === a ? b : a;
+  return { ...lo, ...hi,
+    uid: hi.uid || lo.uid || null,
+    name: hi.name || lo.name || "",
+    displayName: hi.displayName || lo.displayName || "",
+    photo: hi.photo || lo.photo || "",
+    photoMeta: hi.photoMeta || lo.photoMeta || null,
+    banner: hi.banner || lo.banner || "",
+    bannerMeta: hi.bannerMeta || lo.bannerMeta || null,
+    best: Math.max(Number(a.best) || 0, Number(b.best) || 0),
+    streak: Math.max(Number(a.streak) || 0, Number(b.streak) || 0),
+    level: Math.max(Number(a.level) || 0, Number(b.level) || 0),
+    games: Math.max(Number(a.games) || 0, Number(b.games) || 0),
+    coins: Math.max(Number(a.coins) || 0, Number(b.coins) || 0),
+    lastPlayed: Math.max(Number(a.lastPlayed) || 0, Number(b.lastPlayed) || 0) || null,
+    isMe: !!(a.isMe || b.isMe) };
+}
+// Valor REST de Firestore -> valor JS (string/int/double/bool/timestamp/mapa).
+function restValue(v) {
+  if (!v || typeof v !== "object") return null;
+  if ("stringValue" in v) return v.stringValue;
+  if ("integerValue" in v) return Number(v.integerValue) || 0;
+  if ("doubleValue" in v) return Number(v.doubleValue) || 0;
+  if ("booleanValue" in v) return !!v.booleanValue;
+  if ("timestampValue" in v) return Date.parse(v.timestampValue) || null;
+  if ("mapValue" in v) {
+    const out = {};
+    for (const [k, val] of Object.entries(v.mapValue?.fields || {})) out[k] = restValue(val);
+    return out;
+  }
+  if ("arrayValue" in v) return (v.arrayValue?.values || []).map(restValue);
+  return null;
+}
+async function fetchLeaderboardSdk() {
+  const fb = await firebaseReady();
+  if (!fb) throw new Error("Firebase no disponible");
+  // Colección completa (hasta 100) SIN orderBy: orderBy("best") excluiría
+  // documentos sin campo best. Se ordena en el cliente, mayor a menor.
+  const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
+    fb.fsMod.limit(100));
+  const snap = await fb.fsMod.getDocs(q);
+  return snap.docs.map((d) => ({ ...d.data(), uid:d.id }));
+}
+// Respaldo: leaderboard es lectura pública, se puede leer por REST sin sesión.
+async function fetchLeaderboardRest() {
+  const projectId = window.RACHA_FIREBASE_CONFIG?.projectId || "racha-infinita";
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+    `/databases/(default)/documents/leaderboard?pageSize=100`;
+  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`REST leaderboard ${res.status}`);
+  const data = await res.json();
+  return (data.documents || []).map((doc) => {
+    const row = { uid: decodeURIComponent(String(doc.name || "").split("/").pop() || "") };
+    for (const [k, v] of Object.entries(doc.fields || {})) row[k] = restValue(v);
+    return row;
+  });
+}
+// SDK primero; si falla, REST público; si ambos fallan, un reintento completo.
+async function fetchLeaderboardRows() {
+  const attempt = async () => {
+    try { return await fetchLeaderboardSdk(); }
+    catch (err) {
+      console.warn("[Racha] leaderboard SDK, probando REST", err);
+      return fetchLeaderboardRest();
+    }
+  };
+  try { return await attempt(); }
+  catch (err) {
+    console.warn("[Racha] leaderboard falló, reintentando una vez", err);
+    await new Promise((r) => setTimeout(r, 1200));
+    return attempt();
+  }
+}
 async function renderLeaderboard() {
   const token = ++leaderboardToken;
   const box = $("leaderboard");
@@ -2007,14 +2088,9 @@ async function renderLeaderboard() {
   }
   if (!leaderboardCache) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
-    const fb = await firebaseReady();
-    // Colección completa (hasta 100) SIN orderBy: orderBy("best") excluiría
-    // documentos sin campo best. Se ordena en el cliente, mayor a menor.
-    const q = fb.fsMod.query(fb.fsMod.collection(fb.db, "leaderboard"),
-      fb.fsMod.limit(100));
-    const snap = await fb.fsMod.getDocs(q);
+    const fetched = await fetchLeaderboardRows();
     if (token !== leaderboardToken) return; // una carga más nueva ya ganó
-    let rows = snap.docs.map((d) => ({ ...d.data(), uid:d.id }))
+    let rows = fetched
       // Solo se filtran filas sin nombre Y sin puntos; todos los que ya
       // jugaron aparecen en el top.
       .filter((r) => String(r.name || "").trim() || (Number(r.best) || 0) > 0);
@@ -2589,6 +2665,63 @@ $("commentInput").addEventListener("keydown", (e) => {
 });
 $("commentGoProfile").addEventListener("click", () => showPanel("profile"));
 
+/* ---------- Feedback para SoyMr (Firestore) ----------
+   Colección feedback: {uid, name, text, createdAt}. Lo pueden enviar
+   cuentas de Google e invitados con nombre; el aviso por correo a
+   SoyMr lo procesa el motor de avisos aparte. */
+const FEEDBACK_MAX = 500;
+let feedbackSending = false;
+function renderFeedbackComposer() {
+  const composer = $("feedbackComposer"), invite = $("feedbackInvite");
+  if (!composer || !invite) return;
+  const ok = canComment(); // Google, o invitado con nombre
+  composer.classList.toggle("hidden", !ok);
+  invite.classList.toggle("hidden", ok);
+}
+async function sendFeedback() {
+  if (feedbackSending) return;
+  const input = $("feedbackInput"), msg = $("feedbackMsg");
+  const text = input.value.trim().slice(0, FEEDBACK_MAX);
+  if (!canComment()) {
+    msg.textContent = "⚠️ Entra con Google o como invitado con nombre para enviar feedback.";
+    return;
+  }
+  if (!text) { msg.textContent = "⚠️ Escribe algo primero."; return; }
+  feedbackSending = true;
+  $("feedbackSend").disabled = true;
+  try {
+    const session = await firebaseUser();
+    if (!session?.user) {
+      msg.textContent = access === "google"
+        ? "⚠️ Toca «Reconectar Google» para enviar tu feedback."
+        : "⚠️ No se pudo conectar. Revisa tu internet e inténtalo de nuevo.";
+      return;
+    }
+    const { fb, user } = session;
+    await fb.fsMod.addDoc(fb.fsMod.collection(fb.db, "feedback"), {
+      uid: user.uid, name: String(displayName() || "").slice(0, 24), text,
+      createdAt: fb.fsMod.serverTimestamp()
+    });
+    input.value = "";
+    $("feedbackCount").textContent = `0/${FEEDBACK_MAX}`;
+    msg.textContent = "¡Gracias! Tu feedback le llega a SoyMr 📬";
+  } catch (err) {
+    console.warn("[Racha] sendFeedback", err);
+    msg.textContent = "⚠️ No se pudo enviar tu feedback. Inténtalo de nuevo.";
+  } finally {
+    feedbackSending = false;
+    $("feedbackSend").disabled = false;
+  }
+}
+$("feedbackSend").addEventListener("click", sendFeedback);
+$("feedbackInput").addEventListener("input", () => {
+  $("feedbackCount").textContent = `${$("feedbackInput").value.length}/${FEEDBACK_MAX}`;
+});
+$("feedbackInput").addEventListener("keydown", (e) => {
+  // Enter envía el feedback; Shift+Enter deja salto de línea.
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendFeedback(); }
+});
+
 /* ---------- Panel Admin (solo la cuenta de Jaret) ----------
    Lee leaderboard (pública) y users (progreso completo). Si las reglas de
    Firestore aún no dejan al admin leer users, degrada a leaderboard con aviso. */
@@ -2722,7 +2855,7 @@ function showAdminDetail(p) {
     `<button type="button" class="player-close" aria-label="Cerrar detalle">✕</button>` +
     bannerHtml(p.banner, p.bannerMeta) +
     `<div class="player-head">${avatarHtml(p.photo, p.photoMeta)}` +
-    `<div><strong>${esc(p.name)}${p.emailHash === ADMIN_EMAIL_HASH ? " 🛡️ Admin" : ""}</strong>` +
+    `<div class="player-meta"><div class="player-name-row"><strong>${esc(p.name)}</strong>${p.emailHash === ADMIN_EMAIL_HASH ? `<span class="admin-badge">🛡️ Admin</span>` : ""}</div>` +
     `<div class="admin-sub">${p.accountType === "google" ? "🔵 Cuenta Google" : "👤 Invitado"}` +
     `${p.accountType === "google" ? " · correo protegido 🔒" : ""}${p.guestName ? ` · usuario: ${esc(p.guestName)}` : ""}</div></div></div>` +
     `<div class="profile-stats">` +
@@ -2818,6 +2951,9 @@ const MANUAL_GENERAL = [
   { icon:"💬", name:"Comentarios y reacciones", how:"Debajo del 🌎 Top global está la sección 💬 Comentarios: se actualiza en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Borra tu propio comentario con 🗑️ cuando quieras.",
     controls:"En cada comentario solo se ven las reacciones ya puestas, con la foto y el nombre de quien las puso. Toca «😊 Reaccionar» para abrir la paleta (❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀), elige una y toca la misma otra vez para quitarla. Solo una reacción por usuario en cada comentario; la tuya queda marcada en dorado." },
+  { icon:"📬", name:"Feedback para SoyMr", how:"En 👤 Perfil, debajo de tu banner, está la sección 💬 Feedback: cuéntale a SoyMr qué te gustó, qué falló o qué juego quieres ver.",
+    win:"Envía con Google o como invitado con nombre (máx. 500 caracteres): Enter envía y Shift+Enter hace salto de línea. Tu mensaje le llega a SoyMr para tomarlo en cuenta.",
+    controls:"Escribe en la caja y toca «Enviar feedback». Sin sesión o sin nombre de invitado, primero entra a tu cuenta." },
   { icon:"🛡️", name:"Admin (solo Jaret)", how:"La pestaña 🛡️ Admin solo aparece en la cuenta del admin. Ahí se ven todos los jugadores (Google e invitados) con su progreso completo, sin correos.",
     win:"Al tocar un jugador, el admin puede ♻️ Reiniciar su marca (récord, racha, nivel y partidas en 0) o 🚫 Quitarlo del top, siempre con confirmación antes. También puede borrar cualquier comentario del Top con 🗑️.",
     controls:"Solo la cuenta admin ve estas opciones; para los demás jugadores no existen." }
