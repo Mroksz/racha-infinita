@@ -470,3 +470,47 @@ body.pc .foot{padding:9px 22px 14px}
   .customize-actions .mini-btn{flex:1}
   .crop-stage{width:min(220px,72vw);height:auto}
 }
+
+/* ---------- Retos sin traslape (PC y móvil) ----------
+   Causa: play-area centraba contenido más alto que su hueco y se salía
+   sobre título/pista y se cortaba abajo. Ahora título/pista/feedback
+   reservan su altura, el área se encoge y todo el contenido escala
+   con la altura de ventana (vh) para caber dentro de la tarjeta. */
+.card-tag,.card h1,.card p,.feedback{flex:0 0 auto}
+.feedback{min-height:1.3em}
+.play-area{flex:1 1 auto;min-height:0;overflow:hidden;justify-content:center;justify-content:safe center}
+.play-area>*{flex-shrink:1;min-height:0;max-width:100%}
+.count-grid{font-size:min(1.55rem,4.6vh);line-height:1.18;gap:4px 6px}
+.options{gap:min(12px,1.6vh)}
+.opt{min-height:min(64px,10vh);padding:min(14px,1.8vh) 10px}
+.grid-odd{gap:min(10px,1.4vh)}
+.grid-odd button{font-size:min(2rem,5vh);padding:min(12px,1.6vh) 0;line-height:1.15}
+.mem-btns button{font-size:min(2.2rem,5.5vh);padding:min(14px,1.8vh) 0;line-height:1.15}
+.big-emoji{font-size:min(5rem,12vh);line-height:1.1}
+.word{font-size:min(2.6rem,7vh)}
+.seq{font-size:min(2.4rem,6.5vh);flex-wrap:wrap;justify-content:center}
+.pos-grid{width:min(320px,88%,44vh)}
+.arena{flex:1 1 auto;min-height:0}
+.playing-card{height:min(190px,34vh);width:auto;aspect-ratio:5/7}
+.react-pad{width:min(300px,86%,42vh);aspect-ratio:1}
+.orb{max-width:22vh;max-height:22vh}
+.action-btn{padding:min(16px,2.2vh) 36px}
+body.pc .count-grid{font-size:min(2rem,4.4vh)}
+body.pc .opt{min-height:min(86px,10.5vh)}
+body.pc .grid-odd button{font-size:min(2.5rem,5vh);padding:min(18px,2vh) 0}
+body.pc .mem-btns button{font-size:min(2.7rem,5.5vh);padding:min(20px,2.2vh) 0}
+body.pc .big-emoji{font-size:min(6.4rem,12vh)}
+body.pc .pos-grid{width:min(380px,88%,46vh)}
+body.pc .playing-card{height:min(208px,36vh)}
+body.pc .word{font-size:min(3.8rem,8vh)}
+body.pc .seq{font-size:min(3.2rem,7vh)}
+/* Ventajas bloqueadas hasta nivel 5 */
+.side-btn{position:relative}
+.side-btn.locked{opacity:.45;filter:grayscale(.7)}
+.side-btn.locked::after{content:"🔒 Nv. 5";position:absolute;top:-8px;right:-6px;
+  background:rgba(0,0,0,.75);color:#fbbf24;font-size:.62rem;font-weight:800;
+  padding:2px 7px;border-radius:99px;border:1px solid rgba(251,191,36,.5);white-space:nowrap}
+.letter-tiles,.word-slots,.key-seq{flex-wrap:wrap;justify-content:center;max-width:100%}
+.letter-tiles button,.word-slots span{width:min(52px,8vh);height:min(52px,8vh);font-size:min(1.5rem,3.6vh)}
+.key-chip{width:min(56px,8.5vh);height:min(56px,8.5vh);font-size:min(1.4rem,3.4vh)}
+.pos-grid{max-height:48vh}

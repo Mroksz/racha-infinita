@@ -28,7 +28,10 @@ const store = {
 /* ---------- Cuenta: Google o invitado ----------
    El progreso se guarda separado por cuenta en este navegador.
    Invitado conserva el progreso que ya existía antes de las cuentas. */
-const ADMIN_EMAIL = "okmr50422@gmail.com"; // perfil admin de Jaret
+const ADMIN_EMAIL = "okmr50422@gmail.com";
+const ADMIN_EMAIL_HASH = "67ca96c0578f4e4654d19496b2f608168d727dcfe30e037b3d0aee5dce5fc5c2"; // SHA-256 del correo admin
+const maskEmail = (e) => { const [u, d] = String(e || "").split("@");
+  return d ? `${(u || "?")[0]}***@${d}` : ""; }; // perfil admin de Jaret
 const isAdmin = () => access === "google" && !!profile &&
   String(profile.email || "").toLowerCase() === ADMIN_EMAIL;
 const isTyping = (e) => !!(e.target && e.target.closest &&
@@ -271,10 +274,15 @@ function hud() {
   $("likes").textContent = (S.likes % 10) + "/10";
   $("soundBtn").textContent = S.sound ? "🔊" : "🔇";
   $("diffLabel").textContent = "⚡ " + baseTime().toFixed(1) + "s";
-  const canUse = S.playing && !S.paused && !S.locked;
-  $("likeBtn").disabled = !(S.playing && !S.paused);
+  const perks = S.level >= 5; // ventajas desde nivel 5
+  const canUse = S.playing && !S.paused && !S.locked && perks;
+  $("likeBtn").disabled = !(S.playing && !S.paused && perks);
   $("timeBtn").disabled = !canUse || S.coins < 20;
   $("skipBtn").disabled = !canUse || S.coins < 15;
+  ["likeBtn","timeBtn","skipBtn"].forEach((id) => {
+    $(id).classList.toggle("locked", !perks);
+    $(id).title = perks ? "" : "Ventajas desde el nivel 5";
+  });
 }
 const combo = () => 1 + Math.min(4, Math.floor(S.streak / 5));
 
@@ -346,7 +354,7 @@ function win(points = 100) {
     S.level++; sfx.level();
     S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel);
     const unlock = {2:"🧠 ¡Retos cerebrales: patrones y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
-      4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🔥 Zonas más chicas y distractores tramposos",
+      4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
       6:"💀 Cuadrículas 4×4 y secuencias largas",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
     delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
     if (S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
@@ -1153,6 +1161,7 @@ function gameOver() {
   hud();
 }
 function spend(cost, fn, msg) {
+  if (S.level < 5) { toast("🔒 Ventajas desde el nivel 5"); return; }
   if (!S.playing || S.locked || S.paused) return;
   if (S.coins < cost) { toast(`🪙 Te faltan monedas (${cost})`); sfx.bad(); return; }
   S.coins -= cost; progressSet("coins", S.coins); fn(); touchProgress(); scheduleCloudSync(); toast(msg); sfx.coin(); hud();
@@ -1164,6 +1173,7 @@ $("skipBtn").addEventListener("click", () => {
   spend(15, () => { S.locked = true; cancelAnimationFrame(S.raf); cleanup(); hud(); delay(nextRound, 250); }, "⏭️ Saltado, sin perder vida");
 });
 $("likeBtn").addEventListener("click", () => {
+  if (S.level < 5) { toast("🔒 Ventajas desde el nivel 5"); return; }
   if (!S.playing || S.paused) return;
   S.likes++; sfx.tap(); burst("❤️");
   if (S.likes % 10 === 0) {
@@ -1270,6 +1280,7 @@ function enterGuest(name) {
   if (outgoingAccess !== "choose") saveProgress(false);
   const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
   const prevLast = outgoingAccess === "guest" ? store.get(pkey("lastPlayed"), null) : null;
+  const prevCustom = { customName, customPhoto, customPhotoMeta, customUpdatedAt };
   // Solo hereda quien jugaba como invitado SIN nombre y ahora se pone uno.
   // Cambiar de un nombre a otro, o venir de Google, jamás copia progreso ajeno.
   const mayInherit = outgoingAccess === "guest" && !outgoingGuestName && !!clean;
@@ -1284,6 +1295,12 @@ function enterGuest(name) {
     Object.assign(S, prev);
     if (prevLast) progressSet("lastPlayed", prevLast);
     saveProgress(true);
+  }
+  // Nombre/foto de invitado SIN nombre también se heredan al ponerse nombre.
+  if (mayInherit && !customName && !customPhoto &&
+      (prevCustom.customName || prevCustom.customPhoto)) {
+    ({ customName, customPhoto, customPhotoMeta, customUpdatedAt } = prevCustom);
+    persistCustomization();
   }
   closePlayerCard({ save:false }); closeAdminDetail(); clearAdminData();
   renderStart(); hud();
@@ -1897,6 +1914,14 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   if (keepScroll && sheet) sheet.scrollTop = scrollTop;
   if (own) saveProgress(false); // tus estadísticas quedan guardadas al abrirlas
 }
+
+
+/* Correo protegido: en Firestore solo emailHash (SHA-256); el correo
+   no se guarda en forma recuperable. Admin por emailHash. */
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 let loadCloudPromise = null, loadCloudKey = "";
 function loadCloudProgress(options = {}) {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
@@ -1918,8 +1943,12 @@ async function loadCloudProgressNow({ notify = false } = {}) {
     if (epoch !== accountEpoch || !snap.exists()) return false;
     const data = snap.data();
     // Nunca fusionar el documento de otra identidad.
-    if (access === "google" && data.email &&
-        String(data.email).toLowerCase() !== String(profile.email).toLowerCase()) return false;
+    if (access === "google") {
+      const myHash = await sha256Hex(String(profile.email || "").toLowerCase());
+      if (data.emailHash && data.emailHash !== myHash) return false;
+      if (!data.emailHash && data.email &&
+          String(data.email).toLowerCase() !== String(profile.email).toLowerCase()) return false;
+    }
     if (access === "guest" && data.guestName != null &&
         String(data.guestName).toLowerCase() !== guestName.toLowerCase()) return false;
     const adoptedCustom = adoptCloudCustomization(data);
@@ -1975,9 +2004,12 @@ async function syncLeaderboardNow(options = {}) {
     const userData = prevUser.exists() ? prevUser.data() : null;
     const sameLb = !lbData || access === "google" ||
       String(lbData.guestName ?? "").toLowerCase() === guestName.toLowerCase();
+    const myEmailHash = access === "google"
+      ? await sha256Hex(String(profile?.email || "").toLowerCase()) : "";
     const sameUser = !userData ||
       (access === "google"
-        ? !userData.email || String(userData.email).toLowerCase() === String(profile.email).toLowerCase()
+        ? (userData.emailHash ? userData.emailHash === myEmailHash
+           : !userData.email || String(userData.email).toLowerCase() === String(profile.email).toLowerCase())
         : String(userData.guestName ?? "").toLowerCase() === guestName.toLowerCase());
     // Si la nube trae algo más reciente de ESTA cuenta, se fusiona antes de subir.
     if (sameUser && userData?.progress &&
@@ -2015,7 +2047,9 @@ async function syncLeaderboardNow(options = {}) {
     await fb.fsMod.setDoc(userRef, {
       name, displayName: customName, customPhoto, photoMeta: customPhotoMeta,
       customUpdatedAt, accountType,
-      email: access === "google" ? (profile?.email || user.email || "") : "",
+      email: fb.fsMod.deleteField(), // borra correo en claro de datos viejos
+      emailEnc: fb.fsMod.deleteField(), // y cualquier cifrado anterior
+      emailHash: access === "google" ? myEmailHash : "",
       guestName: access === "guest" ? guestName : "",
       photo,
       progress: snapshot,
@@ -2074,10 +2108,10 @@ function normalizePlayer(uid, lb, us) {
     name: (us && (us.displayName || us.name)) || (lb && (lb.displayName || lb.name)) || "Jugador",
     photo: (us && (us.customPhoto || us.photo)) || (lb && lb.photo) || "",
     photoMeta: (us && us.photoMeta) || (lb && lb.photoMeta) || null,
-    email: (us && us.email) || "",
+    emailHash: (us && us.emailHash) || "",
     guestName: (us && us.guestName) || "",
     accountType: (us && us.accountType) || (lb && lb.accountType) ||
-      ((us && us.email) ? "google" : ((lb && lb.photo) ? "google" : "guest")),
+      ((us && us.emailHash) ? "google" : ((lb && lb.photo) ? "google" : "guest")),
     best: num(prog.best, lb && lb.best),
     streak: num(prog.bestStreak, lb && lb.streak),
     level: Math.max(1, num(prog.bestLevel, lb && lb.level)),
@@ -2114,7 +2148,7 @@ async function renderAdmin(force = false) {
       // Sin permiso para leer users todavía: se muestra leaderboard y se avisa.
       adminNote = "ℹ️ Aún no puedo leer la colección users (permisos de Firestore): " +
         "muestro los datos del top global. Al dar permiso de lectura al admin, " +
-        "aquí aparecerán también monedas, correo y progreso completo.";
+        "aquí aparecerán también monedas y progreso completo.";
     }
     // users también guarda perfiles de RESPAWN: solo cuentan como jugadores
     // los que tienen progreso del juego o marca en el top.
@@ -2136,7 +2170,7 @@ function drawAdminList() {
   const key = { best: p => p.best, games: p => p.games, recent: p => Math.max(p.lastPlayed, p.updatedAt),
                 level: p => p.level, coins: p => p.coins || 0 }[sort] || (p => p.best);
   const rows = adminPlayers
-    .filter(p => !q || p.name.toLowerCase().includes(q) || p.email.toLowerCase().includes(q) ||
+    .filter(p => !q || p.name.toLowerCase().includes(q) || 
                  p.guestName.toLowerCase().includes(q))
     .sort((a, b) => key(b) - key(a));
   const google = adminPlayers.filter(p => p.accountType === "google").length;
@@ -2146,7 +2180,7 @@ function drawAdminList() {
   $("adminList").innerHTML = rows.length ? rows.map(p =>
     `<button type="button" class="admin-row${p.uid === selectedAdminUid ? " selected" : ""}" data-uid="${esc(p.uid)}" aria-expanded="${p.uid === selectedAdminUid}">` +
     avatarHtml(p.photo, p.photoMeta) +
-    `<span class="admin-meta"><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️" : ""}</strong>` +
+    `<span class="admin-meta"><strong>${esc(p.name)}${p.emailHash === ADMIN_EMAIL_HASH ? " 🛡️" : ""}</strong>` +
     `<small>${p.accountType === "google" ? "🔵 Google" : "👤 Invitado"} · 🎮 ${p.games} · Nv. máx. ${p.level}` +
     `${p.coins != null ? ` · 🪙 ${p.coins}` : ""} · 🕐 ${fmtDate(p.lastPlayed || p.updatedAt)}</small></span>` +
     `<b>${p.best} pts</b></button>`).join("")
@@ -2166,9 +2200,9 @@ function showAdminDetail(p) {
   card.innerHTML =
     `<button type="button" class="player-close" aria-label="Cerrar detalle">✕</button>` +
     `<div class="player-head">${avatarHtml(p.photo, p.photoMeta)}` +
-    `<div><strong>${esc(p.name)}${p.email.toLowerCase() === ADMIN_EMAIL ? " 🛡️ Admin" : ""}</strong>` +
+    `<div><strong>${esc(p.name)}${p.emailHash === ADMIN_EMAIL_HASH ? " 🛡️ Admin" : ""}</strong>` +
     `<div class="admin-sub">${p.accountType === "google" ? "🔵 Cuenta Google" : "👤 Invitado"}` +
-    `${p.email ? ` · ${esc(p.email)}` : ""}${p.guestName ? ` · usuario: ${esc(p.guestName)}` : ""}</div></div></div>` +
+    `${p.accountType === "google" ? " · correo protegido 🔒" : ""}${p.guestName ? ` · usuario: ${esc(p.guestName)}` : ""}</div></div></div>` +
     `<div class="profile-stats">` +
     `<div><span>🏆 Récord</span><b>${p.best} pts</b></div>` +
     `<div><span>🔥 Mejor racha</span><b>${p.streak}</b></div>` +
@@ -2201,7 +2235,7 @@ const MANUAL_GENERAL = [
     controls:"La barra superior muestra nivel, XP, racha, récord y el tiempo base ⚡ de cada reto." },
   { icon:"🪙", name:"Monedas y botones laterales", how:"Ganas monedas al acertar (más cada 5 de racha). Los botones de la derecha te ayudan durante el reto.",
     win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
-    controls:"Se tocan con el dedo o clic. Solo funcionan durante un reto activo y si tienes monedas suficientes." },
+    controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
     win:"En 🌎 Top global manda quien tenga más puntos. Toca a un jugador para ver sus estadísticas y vuelve a tocarlo (o la ✕) para cerrar.",
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible y subir foto o GIF (GIF animado hasta 250 KB); se ve en el top y no afecta tu progreso." }

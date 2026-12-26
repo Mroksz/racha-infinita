@@ -10,3 +10,4 @@ window.RACHA_FIREBASE_CONFIG = {
   appId: "1:147432865743:web:4d0a58741f1e1f0adc5cba",
   measurementId: "G-ZT22W7M6DM"
 };
+
