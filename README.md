@@ -71,7 +71,7 @@ service cloud.firestore {
 
 Con eso, al terminar una partida con sesión de Google se sube tu récord a la colección `leaderboard` (nombre, foto, récord, racha, nivel y fecha) solo si supera el guardado, y la pantalla de inicio muestra el top 10 global.
 
-> Nota: el botón de Google usa el Client ID de RESPAWN, cuyo origen autorizado es `respawn.soymr.fun`. Para que funcione en `mroksz.github.io` hay que agregar ese origen en Google Cloud Console (credenciales OAuth → orígenes de JavaScript autorizados) o usar Firebase Auth con su propio dominio autorizado. Mientras tanto, el modo invitado funciona siempre.
+> Nota: Racha Infinita usa su propio proyecto de Firebase (`racha-infinita`), independiente de RESPAWN, con `racha.soymr.fun` como dominio autorizado en Firebase Authentication. El modo invitado funciona siempre.
 
 ## Controles
 

@@ -36,7 +36,7 @@ const isAdmin = () => access === "google" && !!profile &&
   String(profile.email || "").toLowerCase() === ADMIN_EMAIL;
 const isTyping = (e) => !!(e.target && e.target.closest &&
   e.target.closest("input, textarea, select, [contenteditable]"));
-/* El login con Google se hace con Firebase Auth del proyecto respawn-6c32d
+/* El login con Google se hace con Firebase Auth del proyecto racha-infinita
    (signInWithPopup / signInWithRedirect). Antes se usaba Google Identity
    Services con un Client ID de OTRO proyecto: Firebase rechazaba ese
    id_token por audiencia distinta y nunca había sesión para subir la marca. */
@@ -1512,7 +1512,7 @@ $("cropSave").addEventListener("click", () => {
   saveCustomization("✅ Foto de perfil guardada");
 });
 
-/* ---------- Login con Google vía Firebase Auth (respawn-6c32d) ----------
+/* ---------- Login con Google vía Firebase Auth (racha-infinita) ----------
    Popup primero; si el navegador lo bloquea (típico en iOS Safari cuando el
    gesto se pierde cargando módulos), se cae a redirect y al volver se recoge
    el resultado con getRedirectResult. El dominio racha.soymr.fun ya está
