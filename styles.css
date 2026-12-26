@@ -394,3 +394,46 @@ body.pc .top-list li,body.pc .admin-row{padding:12px 16px}
   body.pc .opt{min-height:70px}
   body.pc .pc-help{padding:5px 12px;font-size:.76rem}
 }
+
+/* ---------- Arreglo parte de abajo en PC ----------
+   La franja de controles se encimaba con la tarjeta porque la fila del grid
+   de .stage crecía con el contenido mínimo de la tarjeta (arena, opciones)
+   y se salía de su espacio, tapando pc-help y el pie. Ahora cada zona
+   reserva su altura real: HUD/nivel/timer/controles/pie fijos (flex:none)
+   y la zona de juego se queda con el resto, encogiéndose sin desbordar. */
+.hud,.levelbar,.timerbar,.pc-help,.foot{flex:0 0 auto}
+.stage{flex:1 1 auto;min-height:0}
+.card{min-height:0;overflow:hidden}
+.play-area{min-height:0}
+.foot{padding-bottom:calc(14px + env(safe-area-inset-bottom));line-height:1.35}
+body.pc .brand strong{display:flex;gap:.35em}
+body.pc .stage{grid-template-rows:minmax(0,1fr)}
+body.pc .card{height:auto;min-height:0}
+body.pc .side-actions{min-height:0}
+body.pc .arena{min-height:0}
+body.pc .pc-help{margin-top:2px;line-height:1.5;row-gap:4px}
+body.pc .pc-help span{white-space:nowrap}
+body.pc .foot{padding:9px 22px 14px}
+/* Ventana PC baja (~700px): todo se compacta dentro de su zona, sin tapar */
+@media(max-height:760px){
+  body.pc .hud{padding-top:10px}
+  body.pc .stage{padding-top:10px;padding-bottom:8px}
+  body.pc .card{padding:16px 28px 12px}
+  body.pc .play-area{gap:12px}
+  body.pc .big-emoji{font-size:4.2rem}
+  body.pc .orb{width:104px;height:104px}
+  body.pc .opt{min-height:64px;font-size:1.25rem}
+  body.pc .grid-odd button{font-size:2rem;padding:12px 0}
+  body.pc .mem-btns button{font-size:2.1rem;padding:13px 0}
+  body.pc .react-pad{width:min(280px,86%)}
+  body.pc .playing-card{width:118px;height:164px}
+  body.pc .side-btn span{width:50px;height:50px;font-size:1.35rem}
+  body.pc .side-actions{gap:14px}
+}
+@media(max-height:640px){
+  body.pc .pc-help{font-size:.72rem;padding:5px 10px}
+  body.pc .card h1{font-size:1.45rem;margin:8px 0 2px}
+  body.pc .big-emoji{font-size:3.4rem}
+  body.pc .opt{min-height:56px}
+  body.pc .foot{padding-top:6px;padding-bottom:10px}
+}
