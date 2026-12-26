@@ -365,9 +365,9 @@ function win(points = 100) {
   if (S.xp % 5 === 0) {
     S.level++; sfx.level();
     S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel);
-    const unlock = {2:"🧠 ¡Retos cerebrales: patrones y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
+    const unlock = {2:"🧠 ¡Retos cerebrales: espejos y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
       4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
-      6:"💀 Cuadrículas 4×4 y secuencias largas",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
+      6:"💀 Cuadrículas 4×4 y sumas más grandes",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
     delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
     if (S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
   }
@@ -406,10 +406,10 @@ function cleanup() {
 }
 
 const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold",
-  "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "cards",
+  "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "exactsum",
   "osu", "aim", "keys"];
 const BRAIN = [ // [tipo, nivel que lo desbloquea]
-  ["sequence", 2], ["chain", 2], ["count", 2], ["gridmemory", 3],
+  ["mirror", 2], ["chain", 2], ["count", 2], ["gridmemory", 3],
   ["anagram", 3], ["compare", 4], ["logic", 4]
 ];
 function nextRound() {
@@ -428,8 +428,8 @@ function nextRound() {
      odd: gameOdd, timing: gameTiming, memory: gameMemory, hold: gameHold,
      reaction: gameReaction, order: gameOrder, truefalse: gameTrueFalse,
      pair: gamePair, rhythm: gameRhythm, safe: gameSafe, word: gameWord,
-     cards: gameCards, osu: gameOsu, aim: gameAim, keys: gameKeys,
-     sequence: gameSequence, chain: gameChain, count: gameCount,
+     exactsum: gameExactSum, osu: gameOsu, aim: gameAim, keys: gameKeys,
+     mirror: gameMirror, chain: gameChain, count: gameCount,
      gridmemory: gameGridMemory, anagram: gameAnagram,
      compare: gameCompare, logic: gameLogic })[type]();
   hud(); // refresca botones laterales según el estado del reto
@@ -705,7 +705,7 @@ function gamePair() {
   const target = pick(chosen);
   const cards = shuffle([...chosen, target]);
   let found = 0;
-  const area = setCard("🃏 PAREJA", "Encuentra la pareja idéntica", "Dos cartas son iguales: toca ambas");
+  const area = setCard("🃏 PAREJA", "Encuentra la pareja idéntica", "Dos emojis son iguales: toca ambos");
   area.innerHTML = `<div class="grid-odd">${cards.map(e =>
     `<button data-e="${e}">${e}</button>`).join("")}</div>`;
   area.querySelectorAll("button").forEach(btn => btn.addEventListener("pointerdown", () => {
@@ -775,22 +775,49 @@ function gameWord() {
   bindOptions(area, (el) => el.dataset.v === letter, `🔤 Era ${word}`);
   startTimer(baseTime());
 }
-function gameCards() {
-  const suits = ["♠️", "♥️", "♦️", "♣️"];
-  const label = (v) => v === 1 ? "A" : v === 11 ? "J" : v === 12 ? "Q" : v === 13 ? "K" : String(v);
-  const current = 2 + rand(11); // 2..12, siempre hay mayor y menor posibles
-  let next = 1 + rand(13);
-  if (next === current) next = current === 13 ? 12 : current + 1;
-  const isHigher = next > current;
-  const area = setCard("🂡 CARTAS", "¿La siguiente carta es mayor o menor?", "El As vale 1 y la K vale 13");
-  area.innerHTML = `<div class="playing-card">${label(current)}<span>${pick(suits)}</span></div>
-    <div class="options">
-      <button class="opt" data-v="higher">⬆️ Mayor<small>tecla 1</small></button>
-      <button class="opt" data-v="lower">⬇️ Menor<small>tecla 2</small></button>
-    </div>`;
-  bindOptions(area, (el) => (el.dataset.v === "higher") === isHigher,
-    `🂡 Salió ${label(next)}: era ${isHigher ? "mayor" : "menor"}`);
-  startTimer(baseTime() - 1);
+function gameExactSum() {
+  // Toca números que sumen EXACTO el objetivo. Siempre hay al menos una
+  // combinación válida (se genera primero y luego se agregan distractores).
+  const need = S.level >= 7 ? 4 : S.level >= 4 ? 3 : 2;       // números de la solución
+  const total = clamp(6 + Math.floor(S.level / 2), 6, 9);      // fichas en pantalla
+  const maxV = 9 + S.level * 3;
+  const solution = Array.from({ length: need }, () => 2 + rand(maxV));
+  const target = solution.reduce((a, b) => a + b, 0);
+  const distractors = [];
+  while (distractors.length < total - need) {
+    const v = 2 + rand(maxV + 4);
+    if (v < target) distractors.push(v); // nadie gana (ni pierde) con una sola ficha
+  }
+  const values = shuffle([...solution, ...distractors]);
+  const chosen = new Set();
+  let sum = 0;
+  const area = setCard("🎯 SUMA EXACTA", `Suma exactamente ${target}`,
+    `Toca ${need} o más números · toca otra vez para quitar uno`);
+  area.innerHTML = `<div class="count-badge" id="sumBadge">0 / ${target}</div>` +
+    `<div class="grid-odd sum-grid" style="grid-template-columns:repeat(${total > 6 ? 3 : 3},1fr)">` +
+    values.map((v, i) => `<button type="button" class="sum-chip" data-i="${i}" data-v="${v}" aria-pressed="false">${v}<small>tecla ${i + 1}</small></button>`).join("") +
+    `</div>`;
+  const chips = [...area.querySelectorAll(".sum-chip")];
+  const toggle = (chip) => {
+    if (S.locked || S.paused || !chip) return;
+    const i = Number(chip.dataset.i), v = Number(chip.dataset.v);
+    if (chosen.has(i)) { chosen.delete(i); sum -= v; chip.classList.remove("done"); chip.setAttribute("aria-pressed", "false"); }
+    else { chosen.add(i); sum += v; chip.classList.add("done"); chip.setAttribute("aria-pressed", "true"); }
+    sfx.tap(); buzz(10);
+    const badge = $("sumBadge");
+    if (badge) badge.textContent = `${sum} / ${target}`;
+    if (sum === target) win(140);
+    else if (sum > target) fail(`🎯 Te pasaste: ${sum} > ${target}`);
+  };
+  chips.forEach(chip => chip.addEventListener("pointerdown", (e) => { e.preventDefault(); toggle(chip); }));
+  const key = (e) => {
+    if (isTyping(e)) return;
+    const chip = chips[Number(e.key) - 1];
+    if (chip && !S.locked && !S.paused) { e.preventDefault(); toggle(chip); }
+  };
+  document.addEventListener("keydown", key);
+  S.cleanup = () => document.removeEventListener("keydown", key);
+  startTimer(Math.max(baseTime() + 2 + need * 0.7, 5.5));
 }
 
 /* ---------- Retos PC (ratón y teclado; también con toque) ---------- */
@@ -907,24 +934,44 @@ function numOptions(ans, spread = 3) {
   while (wrong.size < 3) { const w = ans + pick([-spread,-2,-1,1,2,spread]); if (w !== ans) wrong.add(w); }
   return shuffle([ans, ...wrong]);
 }
-function gameSequence() {
-  const kind = pick(S.level >= 5 ? ["sum","mul","alt","squares","fib"] : ["sum","mul","alt"]);
-  let seq = [], ans;
-  if (kind === "sum") { const a = 2 + rand(20 + S.level * 4), d = 2 + rand(4 + S.level);
-    seq = [0,1,2,3].map(i => a + d * i); ans = a + d * 4; }
-  else if (kind === "mul") { const a = 2 + rand(6), r = pick([2,2,3]);
-    seq = [0,1,2,3].map(i => a * r ** i); ans = a * r ** 4; }
-  else if (kind === "alt") { const a = 3 + rand(15), d1 = 3 + rand(6), d2 = -(1 + rand(3));
-    seq = [a, a + d1, a + d1 + d2, a + 2 * d1 + d2]; ans = a + 2 * d1 + 2 * d2; }
-  else if (kind === "squares") { const a = 2 + rand(5);
-    seq = [0,1,2,3].map(i => (a + i) ** 2); ans = (a + 4) ** 2; }
-  else { let x = 1 + rand(5), y = x + 1 + rand(5); seq = [x, y];
-    for (let i = 0; i < 2; i++) { const z = x + y; seq.push(z); x = y; y = z; } ans = x + y; }
-  const area = setCard("🔢 PATRÓN", `${seq.join(" · ")} · ?`, "Descubre la regla… ¿qué sigue?");
-  area.innerHTML = `<div class="big-emoji">🧩</div>` + optGrid(numOptions(ans, Math.max(3, Math.round(ans * .15))));
-  bindOptions(area, (el) => Number(el.dataset.v) === ans, `🔢 Seguía el ${ans}`, 150);
-  startTimer(Math.max(baseTime() + 2.5, 5.5));
+function gameMirror() {
+  // Elige la figura que es el ESPEJO horizontal (izquierda↔derecha) de la
+  // original. Distractores: la original, el espejo vertical y el giro 180°.
+  const size = S.level >= 6 ? 4 : 3;
+  const filled = clamp(4 + Math.floor(S.level / 2), 4, size === 4 ? 8 : 6);
+  const cells = size * size;
+  const keyOf = (set) => [...set].sort((a, b) => a - b).join(",");
+  const flipH = (set) => new Set([...set].map(i => Math.floor(i / size) * size + (size - 1 - (i % size))));
+  const flipV = (set) => new Set([...set].map(i => (size - 1 - Math.floor(i / size)) * size + (i % size)));
+  let original, answer, options;
+  for (let tries = 0; tries < 60; tries++) {
+    original = new Set(shuffle(Array.from({ length: cells }, (_, i) => i)).slice(0, filled));
+    answer = flipH(original);
+    const cands = [answer, original, flipV(original), flipV(answer)]; // espejo, igual, vertical, giro 180°
+    const seen = new Set(); options = [];
+    cands.forEach(c => { const k = keyOf(c); if (!seen.has(k)) { seen.add(k); options.push(c); } });
+    // Figura asimétrica y 4 opciones distintas: sin ambigüedad posible.
+    if (options.length === 4 && keyOf(answer) !== keyOf(original)) break;
+    options = null;
+  }
+  if (!options) { // respaldo imposible de ambigüo (no debería pasar)
+    original = new Set([0, 1, size]); answer = flipH(original);
+    options = [answer, original, flipV(original), flipV(answer)];
+  }
+  const draw = (set, cls) =>
+    `<span class="mirror-grid ${cls}" style="grid-template-columns:repeat(${size},1fr)">` +
+    Array.from({ length: cells }, (_, i) =>
+      `<span class="mirror-cell${set.has(i) ? " on" : ""}"></span>`).join("") + `</span>`;
+  const opts = shuffle(options.map(set => ({ set, ok: keyOf(set) === keyOf(answer) })));
+  const area = setCard("🪞 ESPEJO", "¿Cuál es su reflejo en el espejo?",
+    "El espejo voltea izquierda ↔ derecha, no arriba/abajo");
+  area.innerHTML = `<div class="mirror-stage">${draw(original, "mirror-main")}<span class="mirror-icon" aria-hidden="true">🪞</span></div>` +
+    `<div class="options mirror-options">${opts.map((o, i) =>
+      `<button type="button" class="opt mirror-opt" data-ok="${o.ok}" aria-label="Opción ${i + 1}">${draw(o.set, "")}<small>tecla ${i + 1}</small></button>`).join("")}</div>`;
+  bindOptions(area, (el) => el.dataset.ok === "true", "🪞 Ese no era el reflejo", 150);
+  startTimer(Math.max(baseTime() + 3, 6));
 }
+
 function gameChain() {
   const big = 4 + S.level * 3;
   const form = pick(["a+b-c", "a-b+c", "(a+b)×c", "a×b-c", "a×b+c"]);
@@ -2207,7 +2254,7 @@ function renderComments() {
       `<div class="comment-main">` +
         `<div class="comment-head"><strong>${esc(c.name || "Jugador")}</strong>` +
         `<span class="comment-time">${esc(relativeTime(c.createdAtMs))}</span>` +
-        (isMine ? `<button type="button" class="comment-delete" data-delete="${esc(c.id)}" aria-label="Borrar mi comentario" title="Borrar mi comentario">🗑️</button>` : "") +
+        ((isMine || isAdmin()) ? `<button type="button" class="comment-delete" data-delete="${esc(c.id)}" aria-label="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}" title="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}">🗑️</button>` : "") +
         `</div>` +
         `<p class="comment-text">${esc(c.text || "")}</p>` +
         `<div class="reaction-row" role="group" aria-label="Reaccionar">` +
@@ -2340,7 +2387,10 @@ async function deleteComment(commentId) {
     if (!session) return;
     const { fb, user } = session;
     const comment = commentsCache.find((c) => c.id === commentId);
-    if (!comment || comment.uid !== user.uid) return; // solo el tuyo
+    if (!comment || (comment.uid !== user.uid && !isAdmin())) return; // el tuyo, o cualquiera si eres admin
+    if (!confirm(comment.uid === user.uid
+      ? "¿Borrar tu comentario?"
+      : `🛡️ Admin: ¿borrar el comentario de ${comment.name || "este jugador"}?`)) return;
     await fb.fsMod.deleteDoc(fb.fsMod.doc(fb.db, "comments", commentId));
     toast("🗑️ Comentario borrado");
   } catch (err) {
@@ -2407,7 +2457,8 @@ function normalizePlayer(uid, lb, us) {
     coins: (us && prog.coins != null) ? Number(prog.coins) || 0 : null,
     lastPlayed: Math.max(tsOf(prog.lastPlayed), tsOf(lb && lb.lastPlayed)),
     updatedAt: Math.max(tsOf(us && us.updatedAt), tsOf(lb && lb.updatedAt)),
-    hasCloud: !!us
+    hasCloud: !!us,
+    hasLeaderboard: !!lb
   };
 }
 async function renderAdmin(force = false) {
@@ -2501,14 +2552,68 @@ function showAdminDetail(p) {
     `<div><span>☁️ Progreso en nube</span><b>${p.hasCloud ? "Sí" : "Solo top"}</b></div>` +
     `<div><span>🕐 Última vez que jugó</span><b>${fmtDate(p.lastPlayed)}</b></div>` +
     `<div><span>🔄 Última sincronización</span><b>${fmtDate(p.updatedAt)}</b></div>` +
-    `</div><div class="admin-uid">ID: ${esc(p.uid)}</div>`;
+    `</div><div class="admin-uid">ID: ${esc(p.uid)}</div>` +
+    `<div class="admin-actions">` +
+    `<button type="button" class="admin-action" data-admin-action="reset">♻️ Reiniciar marca</button>` +
+    (p.hasLeaderboard
+      ? `<button type="button" class="admin-action danger" data-admin-action="remove-top">🚫 Quitar del top</button>`
+      : `<button type="button" class="admin-action danger" disabled title="Este jugador no está en el top">🚫 Quitar del top</button>`) +
+    `</div><p class="admin-action-note" role="status"></p>`;
   card.classList.remove("hidden");
   card.querySelector(".player-close").addEventListener("click", closeAdminDetail);
+  card.querySelectorAll("[data-admin-action]").forEach(btn =>
+    btn.addEventListener("click", () => adminPlayerAction(p, btn.dataset.adminAction, btn)));
   document.querySelectorAll(".admin-row").forEach(row => {
     const active = row.dataset.uid === p.uid;
     row.classList.toggle("selected", active);
     row.setAttribute("aria-expanded", String(active));
   });
+}
+async function adminPlayerAction(p, action, btn) {
+  if (!isAdmin() || !p) return;
+  const isSelf = p.uid === storedCloudUid();
+  const selfNote = isSelf ? "\n\n⚠️ Es tu propia cuenta: tu progreso local puede volver a subir tu marca al sincronizar." : "";
+  const msg = action === "reset"
+    ? `🛡️ ¿Reiniciar la marca de ${p.name}?\n\nSu récord, mejor racha, nivel máximo y partidas quedarán en 0 en el top y en su progreso en la nube. Su cuenta, nombre, foto y banner se conservan.` + selfNote
+    : `🛡️ ¿Quitar a ${p.name} del top global?\n\nSe borra su marca de la tabla. Su cuenta y su progreso en la nube se conservan, y puede volver al top si juega y sincroniza de nuevo.` + selfNote;
+  if (!confirm(msg)) return;
+  const card = $("adminDetail");
+  const note = card.querySelector(".admin-action-note");
+  const buttons = [...card.querySelectorAll("[data-admin-action]")];
+  buttons.forEach(b => { b.disabled = true; });
+  if (note) note.textContent = "Aplicando…";
+  try {
+    const session = await firebaseUser();
+    if (!session?.user) throw new Error("sin sesión");
+    const { fb } = session;
+    if (action === "reset") {
+      if (p.hasLeaderboard) {
+        await fb.fsMod.updateDoc(fb.fsMod.doc(fb.db, "leaderboard", p.uid), {
+          best: 0, streak: 0, level: 1, games: 0,
+          updatedAt: fb.fsMod.serverTimestamp()
+        });
+      }
+      if (p.hasCloud) {
+        await fb.fsMod.updateDoc(fb.fsMod.doc(fb.db, "users", p.uid), {
+          "progress.best": 0, "progress.bestStreak": 0,
+          "progress.bestLevel": 0, "progress.games": 0,
+          "progress.updatedAt": Date.now(),
+          updatedAt: fb.fsMod.serverTimestamp()
+        });
+      }
+      toast(`♻️ Marca de ${p.name} reiniciada`);
+    } else {
+      await fb.fsMod.deleteDoc(fb.fsMod.doc(fb.db, "leaderboard", p.uid));
+      toast(`🚫 ${p.name} ya no está en el top`);
+    }
+    selectedAdminUid = null;
+    await renderAdmin(true); // recarga la lista con los datos nuevos
+    renderLeaderboard();
+  } catch (err) {
+    console.warn("[Racha] adminPlayerAction", err);
+    if (note) note.textContent = "⚠️ No se pudo aplicar. Revisa tu conexión y los permisos de Firestore del admin.";
+    buttons.forEach(b => { b.disabled = false; });
+  }
 }
 $("adminSearch").addEventListener("input", drawAdminList);
 $("adminSort").addEventListener("change", drawAdminList);
@@ -2530,7 +2635,10 @@ const MANUAL_GENERAL = [
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); se ven en tu perfil, en tu fila del top y en tus estadísticas, sin afectar tu progreso." },
   { icon:"💬", name:"Comentarios y reacciones", how:"Debajo del 🌎 Top global está la sección 💬 Comentarios: se actualiza en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta con Google o como invitado con nombre (máx. 280 caracteres) y borra tu propio comentario con 🗑️ cuando quieras.",
-    controls:"Reacciona a cada comentario con ❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀: desliza la fila de reacciones, toca una para ponerla y tócala otra vez para quitarla. Solo una reacción por usuario en cada comentario; la tuya queda marcada en dorado." }
+    controls:"Reacciona a cada comentario con ❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀: desliza la fila de reacciones, toca una para ponerla y tócala otra vez para quitarla. Solo una reacción por usuario en cada comentario; la tuya queda marcada en dorado." },
+  { icon:"🛡️", name:"Admin (solo Jaret)", how:"La pestaña 🛡️ Admin solo aparece en la cuenta del admin. Ahí se ven todos los jugadores (Google e invitados) con su progreso completo, sin correos.",
+    win:"Al tocar un jugador, el admin puede ♻️ Reiniciar su marca (récord, racha, nivel y partidas en 0) o 🚫 Quitarlo del top, siempre con confirmación antes. También puede borrar cualquier comentario del Top con 🗑️.",
+    controls:"Solo la cuenta admin ve estas opciones; para los demás jugadores no existen." }
 ];
 const MANUAL_GAMES = [
   { id:"tap", icon:"👆", name:"Toca el orbe", how:"Toca el orbe de fuego las veces que indica el contador. Cada toque lo mueve a otro lugar.", win:"Ganas al completar los toques. Pierdes si se acaba el tiempo.", controls:"Dedo o clic sobre el orbe." },
@@ -2544,15 +2652,15 @@ const MANUAL_GAMES = [
   { id:"reaction", icon:"⚡", name:"Reacción", how:"Espera sin tocar. Cuando la señal se ponga verde y diga ¡TOCA!, toca lo más rápido que puedas.", win:"Ganas al tocar tras la señal (más puntos si reaccionas en menos de 350 ms). Pierdes si te adelantas.", controls:"Dedo, clic o Espacio." },
   { id:"order", icon:"🔢", name:"Ordena", how:"Toca los números de menor a mayor, en orden. Ojo: en niveles altos hay números negativos.", win:"Ganas al tocarlos todos en orden. Pierdes si tocas uno que no sigue.", controls:"Dedo o clic." },
   { id:"truefalse", icon:"✅", name:"Verdad o mentira", how:"Lee la afirmación (una cuenta, una comparación o un dato) y decide si es verdadera o falsa.", win:"Ganas si aciertas. Pierdes si eliges lo contrario.", controls:"Toca Verdadero/Falso o pulsa 1–2." },
-  { id:"pair", icon:"🃏", name:"Pareja", how:"Entre las cartas hay exactamente dos iguales. Encuentra la pareja y toca ambas.", win:"Ganas al tocar las dos idénticas. Pierdes si tocas una sin pareja.", controls:"Dedo o clic." },
+  { id:"pair", icon:"🃏", name:"Pareja", how:"Entre los emojis hay exactamente dos iguales. Encuentra la pareja y toca ambas.", win:"Ganas al tocar las dos idénticas. Pierdes si tocas una sin pareja.", controls:"Dedo o clic." },
   { id:"rhythm", icon:"🥁", name:"Ritmo", how:"Escucha y cuenta los golpes del tambor. Después repite el mismo número de golpes tocando el botón.", win:"Ganas al completar los golpes. Pierdes si se acaba el tiempo (no puedes pasarte: al llegar al número, ganas).", controls:"Botón TOCA EL RITMO o Espacio. Sube el volumen 🔊." },
   { id:"safe", icon:"💣", name:"Esquiva", how:"La cuadrícula está llena de bombas y solo hay una zona segura verde. Tócala.", win:"Ganas al tocar la zona segura. Pierdes si tocas una bomba.", controls:"Dedo o clic. Es rápido: busca el verde." },
   { id:"word", icon:"🔤", name:"Palabra", how:"A la palabra le falta una letra (el emoji te ayuda). Elige la letra que la completa.", win:"Ganas con la letra correcta. Pierdes con otra.", controls:"Toca la opción o pulsa 1–3." },
-  { id:"cards", icon:"🂡", name:"Cartas", how:"Ves una carta y debes adivinar si la siguiente será mayor o menor. El As vale 1 y la K vale 13.", win:"Ganas si aciertas mayor/menor. Pierdes si sale lo contrario.", controls:"Toca Mayor/Menor o pulsa 1–2." },
+  { id:"exactsum", icon:"🎯", name:"Suma exacta", how:"Toca números que sumen exactamente el objetivo. Puedes tocar un número elegido otra vez para quitarlo y corregir.", win:"Ganas al llegar exacto al objetivo. Pierdes si te pasas o se acaba el tiempo.", controls:"Dedo/clic en los números, o teclas 1–9 en PC. A más nivel, más números y sumas más grandes." },
   { id:"osu", icon:"🎵", name:"Osu!", how:"Haz clic en los círculos numerados en orden: 1, 2, 3… El círculo que sigue está marcado en dorado.", win:"Ganas al completar la secuencia. Pierdes si tocas un círculo fuera de orden.", controls:"Ratón o dedo. Ideal en modo PC 🖥️." },
   { id:"aim", icon:"🎯", name:"Puntería", how:"Aparece un objetivo cada vez: acierta la cantidad que pide el contador. Cada clic fuera del objetivo cuenta como fallo.", win:"Ganas al llegar a los aciertos. Pierdes con 3 fallos o sin tiempo.", controls:"Ratón o dedo, rápido y preciso." },
   { id:"keys", icon:"⌨️", name:"Teclas", how:"Pulsa la secuencia de teclas en orden: WASD, flechas y letras Q, E, R, F. La tecla actual está marcada en dorado.", win:"Ganas al completar la secuencia. Pierdes si pulsas otra tecla.", controls:"PC: teclado. Móvil: toca la tecla marcada." },
-  { id:"sequence", icon:"🔢", name:"Patrón", how:"Descubre la regla de la secuencia (suma fija, multiplicación, alterna, cuadrados…) y elige el número que sigue.", win:"Ganas con el número correcto. Pierdes con otro.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
+  { id:"mirror", icon:"🪞", name:"Espejo", how:"Mira la figura de puntos y elige cuál de las 4 opciones es su reflejo en un espejo: izquierda y derecha se voltean, arriba y abajo quedan igual.", win:"Ganas con el reflejo correcto. Pierdes si eliges la figura igual, volteada de arriba/abajo o girada.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
   { id:"chain", icon:"⛓️", name:"Cadena", how:"Resuelve la operación completa paso a paso, respetando paréntesis y multiplicaciones antes que sumas/restas.", win:"Ganas con el resultado exacto. Pierdes con otro.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
   { id:"count", icon:"👀", name:"Cuenta", how:"Cuenta cuántos emojis del tipo pedido hay entre distractores muy parecidos. No cuentes los otros.", win:"Ganas con la cantidad exacta. Pierdes si te equivocas por uno.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
   { id:"gridmemory", icon:"🗺️", name:"Posiciones", how:"Memoriza qué casillas se iluminan y en qué orden. Después tócalas en el mismo orden.", win:"Ganas al repetir todas las posiciones. Pierdes si tocas una que no sigue.", controls:"Dedo o clic en la cuadrícula.", level:"Nivel 3+" },

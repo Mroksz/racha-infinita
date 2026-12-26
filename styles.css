@@ -589,3 +589,29 @@ body.pc .seq{font-size:min(3.2rem,7vh)}
   .player-banner{height:84px}
   .reaction-btn{padding:4px 7px;font-size:.9rem}
 }
+
+/* 🎯 Suma exacta: fichas numeradas tocables (móvil y PC, sin traslapes) */
+.sum-grid{max-width:520px}
+.sum-chip{color:#fff;font-weight:900;line-height:1.1;touch-action:manipulation}
+.sum-chip small{display:block;font-size:.62rem;color:var(--muted);font-weight:600;margin-top:2px}
+.sum-chip.done small{color:rgba(255,255,255,.75)}
+/* 🪞 Espejo: figura original + 4 reflejos en cuadrícula de puntos */
+.mirror-stage{display:flex;align-items:center;justify-content:center;gap:min(18px,4vw)}
+.mirror-icon{font-size:min(2.6rem,7vh);line-height:1}
+.mirror-grid{display:grid;gap:4px;width:min(92px,22vw);aspect-ratio:1}
+.mirror-grid.mirror-main{width:min(132px,34vw,24vh);gap:5px;padding:10px;border:1px solid rgba(255,255,255,.2);border-radius:18px;background:rgba(255,255,255,.06)}
+.mirror-cell{border-radius:50%;background:rgba(255,255,255,.12)}
+.mirror-cell.on{background:var(--cyan);box-shadow:0 0 10px rgba(34,211,238,.65)}
+.mirror-options{max-width:560px}
+.mirror-opt{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:min(12px,1.6vh) 8px}
+.mirror-opt .mirror-grid{width:min(84px,20vw,15vh)}
+body.pc .mirror-grid.mirror-main{width:min(150px,26vh)}
+body.pc .mirror-opt .mirror-grid{width:min(96px,16vh)}
+/* 🛡️ Opciones de admin por jugador */
+.admin-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.admin-action{flex:1 1 150px;border:1px solid rgba(251,191,36,.5);background:rgba(251,191,36,.12);color:#fff;border-radius:14px;padding:11px 10px;font-weight:800;cursor:pointer;min-height:48px}
+.admin-action.danger{border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.14)}
+.admin-action:active{transform:scale(.98)}
+.admin-action:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.admin-action-note{color:var(--muted);font-size:.86rem;margin:8px 0 0;min-height:1.1em}
+.admin-action-note:empty{min-height:0;margin:0}

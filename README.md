@@ -15,7 +15,9 @@ Proyecto de [SoyMr](https://soymr.fun).
 - El **combo** multiplica tus puntos hasta x5 según tu racha.
 - Tu récord, mejor racha, nivel máximo, monedas, partidas e historial se guardan **por cuenta** en tu navegador (`localStorage`): tu cuenta de Google y el modo invitado tienen progresos separados.
 
-## Los 19 tipos de reto
+## Los 26 retos
+
+19 retos base, siempre disponibles:
 
 | Reto | Qué haces |
 |---|---|
@@ -30,14 +32,26 @@ Proyecto de [SoyMr](https://soymr.fun).
 | ⚡ Reacción | Espera la señal verde y toca lo más rápido que puedas (sin adelantarte) |
 | 🔢 Ordena | Toca los números de menor a mayor, en orden |
 | ✅ Verdad o mentira | Di si la afirmación es verdadera o falsa |
-| 🃏 Pareja | Encuentra y toca las dos cartas idénticas |
+| 🃏 Pareja | Encuentra y toca los dos emojis idénticos |
 | 🥁 Ritmo | Escucha los golpes y repite el mismo número de toques |
 | 💣 Esquiva | Toca la única zona segura entre las bombas |
 | 🔤 Palabra | Completa la palabra con la letra que falta |
-| 🂡 Cartas | Adivina si la siguiente carta es mayor o menor |
+| 🎯 Suma exacta | Toca números que sumen exactamente el objetivo (toca otra vez para quitar uno) |
 | 🎵 osu! | Clic en los círculos numerados en orden, con anillo que se cierra (PC) |
 | 🎯 Puntería | Acierta los objetivos con el ratón antes de fallar 3 veces (PC) |
 | ⌨️ Teclas | Pulsa la secuencia WASD/flechas/letras en orden (PC) |
+
+7 retos cerebrales que se desbloquean por nivel (con más peso en la rotación a mayor nivel):
+
+| Reto | Nivel | Qué haces |
+|---|---|---|
+| 🪞 Espejo | 2+ | Elige cuál de 4 figuras es el reflejo en espejo (izquierda↔derecha) de la original |
+| ⛓️ Cadena | 2+ | Resuelve la operación completa paso a paso |
+| 👀 Cuenta | 2+ | Cuenta los emojis pedidos entre distractores parecidos |
+| 🗺️ Posiciones | 3+ | Memoriza las casillas que se iluminan y repítelas en orden |
+| 🔀 Anagrama | 3+ | Ordena las letras revueltas tocándolas en orden |
+| ⚖️ ¿Cuál es mayor? | 4+ | Calcula dos expresiones y elige la mayor |
+| 🧠 Lógica | 4+ | Decide si dos afirmaciones unidas por Y/O son verdaderas o falsas |
 
 ## Cuentas y tabla global 🌎
 
@@ -48,7 +62,7 @@ Al abrir el juego eliges cómo entrar:
 
 La **tabla global** corre sobre Firebase Firestore (proyecto propio `racha-infinita`, independiente de RESPAWN): todos los que ya jugaron aparecen ordenados por puntos, con foto, nombre y banner personalizable.
 
-Debajo del top está **💬 Comentarios**, en vivo: cada comentario muestra foto y nombre del usuario, hora relativa y reacciones (❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀, una por usuario por comentario, con conteos y la tuya marcada). Comentan las cuentas de Google y los invitados con nombre (máx. 280 caracteres); cada quien puede borrar su propio comentario. Los comentarios viven en la colección `comments` de Firestore (`uid`, `name`, `photo`, `photoMeta`, `text`, `createdAt`, `reactions` mapa uid→emoji).
+Debajo del top está **💬 Comentarios**, en vivo: cada comentario muestra foto y nombre del usuario, hora relativa y reacciones (❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀, una por usuario por comentario, con conteos y la tuya marcada). Comentan las cuentas de Google y los invitados con nombre (máx. 280 caracteres); cada quien puede borrar su propio comentario y el admin puede borrar cualquiera (con confirmación). Los comentarios viven en la colección `comments` de Firestore (`uid`, `name`, `photo`, `photoMeta`, `text`, `createdAt`, `reactions` mapa uid→emoji).
 
 En **👤 Perfil → Personaliza tu perfil** cada usuario (Google o invitado) puede cambiar su nombre visible, subir foto/GIF y poner su **🖼️ banner** (imagen o GIF, editor rectangular 3:1 con arrastre + zoom/pinza; imagen comprimida ~900×300, GIF animado hasta 300 KB con `bannerMeta`). El banner se muestra en el perfil, como fondo sutil de su fila en el top y en la tarjeta de estadísticas, y se sincroniza a Firestore en `users` y `leaderboard` (`banner`/`bannerMeta`), separado por cuenta como la foto.
 
@@ -68,6 +82,16 @@ service cloud.firestore {
   }
 }
 ```
+
+### 🛡️ Panel Admin (solo Jaret)
+
+La pestaña **🛡️ Admin** solo aparece en la cuenta del admin (`okmr50422@gmail.com`): lista a todos los jugadores (Google e invitados) con su progreso completo, sin correos. Al tocar un jugador, el admin puede:
+
+- **♻️ Reiniciar marca**: récord, mejor racha, nivel máximo y partidas quedan en 0 en `leaderboard` y en `progress` de `users` (la cuenta, nombre, foto y banner se conservan).
+- **🚫 Quitar del top**: borra su documento de `leaderboard` (su cuenta y progreso se conservan; puede volver si juega y sincroniza).
+- **🗑️ Borrar cualquier comentario** del Top global.
+
+Toda acción destructiva pide confirmación antes. Las reglas de Firestore deben permitir al admin escribir/borrar en `leaderboard` y actualizar `users`, además de borrar comentarios.
 
 Al jugar con Google o como invitado con nombre, tu marca (nombre, foto, banner, récord, racha, nivel, partidas y fecha) se sincroniza a `leaderboard` y tu progreso completo a `users`, sin mezclar cuentas.
 
