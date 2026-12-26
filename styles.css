@@ -437,3 +437,7 @@ body.pc .foot{padding:9px 22px 14px}
   body.pc .opt{min-height:56px}
   body.pc .foot{padding-top:6px;padding-bottom:10px}
 }
+
+/* Fotos de perfil siempre redondas, sin estirarse */
+#authProfile img,.leaderboard li img,.top-list img,.avatar-fallback,.player-head img,.admin-row img{flex:none!important;aspect-ratio:1/1;object-fit:cover}
+.top-list img,.top-list .avatar-fallback{width:42px!important;height:42px!important;min-width:42px}

@@ -646,7 +646,6 @@ function gameRhythm() {
   const beats = clamp(3 + Math.floor(S.level / 2), 3, 8);
   const area = setCard("🥁 RITMO", "Escucha el ritmo…", "Cuenta los golpes y repítelos tocando");
   area.innerHTML = `<div class="big-emoji" id="drum">🥁</div>
-    <div class="count-badge" id="beatCount">👂 Escuchando…</div>
     <button class="action-btn" id="beatBtn" disabled>TOCA EL RITMO</button>`;
   S.locked = true; // sin temporizador mientras suena
   const drum = $("drum");
@@ -657,15 +656,13 @@ function gameRhythm() {
   }, 500 + i * 520);
   delay(() => {
     if (!S.playing) return;
-    $("cardTitle").textContent = `¡Repite los ${beats} golpes!`;
+    $("cardTitle").textContent = "¡Tu turno!";
     let taps = 0;
     const btn = $("beatBtn"); btn.disabled = false;
-    $("beatCount").textContent = `Golpes: 0 / ${beats}`;
     const tap = (e) => {
       e.preventDefault(); if (S.locked) return;
       taps++; beep(520 + taps * 60, .13, "sine", .18); buzz(20);
       drum.classList.remove("pulse"); void drum.offsetWidth; drum.classList.add("pulse");
-      $("beatCount").textContent = `Golpes: ${taps} / ${beats}`;
       if (taps >= beats) win(140);
     };
     const key = (e) => { if (e.code === "Space" && !e.repeat) tap(e); };
