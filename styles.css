@@ -541,17 +541,17 @@ body.pc .seq{font-size:min(3.2rem,7vh)}
 
 /* ---------- Banner personalizable ---------- */
 .auth-box{overflow:hidden}
-.profile-banner{height:112px;margin:-16px -16px 12px;overflow:hidden;position:relative;background:linear-gradient(120deg,#3b0764,#500724)}
+.profile-banner{height:112px;margin:-16px -16px 12px;overflow:hidden;position:relative;background:#1d1d2e}
 .profile-banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .auth-box.has-banner #authProfile{align-items:flex-end}
 .auth-box.has-banner .profile-avatar{margin-top:-38px;border:3px solid #1d1d2e;box-shadow:0 8px 20px rgba(0,0,0,.45);z-index:1}
-.banner-preview{position:relative;height:88px;border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,.16);background:linear-gradient(120deg,rgba(124,58,237,.35),rgba(236,72,153,.25));display:grid;place-items:center;color:var(--muted);font-size:.9rem;font-weight:800}
+.banner-preview{position:relative;height:88px;border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);display:grid;place-items:center;color:var(--muted);font-size:.9rem;font-weight:800}
 .banner-preview img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .banner-actions{margin-top:10px}
 .crop-stage.banner-mode{width:min(360px,92vw);height:auto;aspect-ratio:3/1;border-radius:18px}
 .sheet .crop-stage.banner-mode,.sheet .crop-stage.banner-mode *{touch-action:none}
 /* Banner en la tarjeta de estadísticas */
-.player-banner{height:96px;margin:-16px -16px 12px;border-radius:20px 20px 0 0;overflow:hidden;position:relative;background:linear-gradient(120deg,#3b0764,#500724)}
+.player-banner{height:96px;margin:-16px -16px 12px;border-radius:20px 20px 0 0;overflow:hidden;position:relative;background:#1d1d2e}
 .player-banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .player-card:has(.player-banner) .player-close{z-index:2;background:rgba(0,0,0,.55)}
 
@@ -665,8 +665,8 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 .top-hint{display:block;margin-top:2px;font-size:.78rem;font-weight:600;color:var(--muted)}
 .top-list li.top-row{position:relative;display:block;overflow:hidden;padding:0;
   margin-bottom:8px;border-radius:16px;
-  background:linear-gradient(120deg,rgba(124,58,237,.38),rgba(236,72,153,.26) 55%,rgba(59,7,100,.55));
-  border:1px solid rgba(255,255,255,.16)}
+  background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.1)}
 .top-list li.top-row .top-banner-bg{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .top-list li.top-row .top-banner-bg img{position:absolute;inset:0;
   width:100%!important;height:100%!important;min-width:0;aspect-ratio:auto;
@@ -682,13 +682,13 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 .top-row.me .top-name{color:#fde68a}
 .top-row.selected{border-color:var(--gold);box-shadow:0 0 0 1px rgba(251,191,36,.5)}
 .top-reactions{display:flex;flex-wrap:nowrap;align-items:center;gap:4px;flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden}
-.top-reactions .reaction-placed{flex-wrap:nowrap;gap:3px;padding:2px 7px 2px 5px;
-  font-size:.82rem;background:rgba(10,8,24,.55);backdrop-filter:blur(3px)}
+.top-reactions .reaction-placed{flex-wrap:nowrap;gap:4px;padding:3px 9px 3px 7px;
+  font-size:.98rem;background:rgba(10,8,24,.55);backdrop-filter:blur(3px)}
 .top-reactions .reaction-person .avatar-wrap,
-.top-reactions .reaction-person .avatar-fallback{width:16px!important;height:16px!important;min-width:16px;font-size:.55rem}
-.reaction-more{font-size:.7rem;font-weight:900;color:rgba(255,255,255,.85)}
+.top-reactions .reaction-person .avatar-fallback{width:21px!important;height:21px!important;min-width:21px;font-size:.68rem}
+.reaction-more{font-size:.8rem;font-weight:900;color:rgba(255,255,255,.85)}
 .top-row-main b{flex:none;margin-left:0}
-.top-react-btn{flex:none;width:32px;height:32px;font-size:.95rem;line-height:1;
+.top-react-btn{flex:none;width:37px;height:37px;font-size:1.12rem;line-height:1;
   border:1px solid rgba(255,255,255,.35);background:rgba(10,8,24,.55);color:#fff;
   border-radius:999px;cursor:pointer;font-family:inherit;font-weight:900;backdrop-filter:blur(3px)}
 .top-react-btn:active{transform:scale(.95)}
@@ -706,7 +706,7 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
   .top-row-main{padding:8px 10px;gap:8px;min-height:54px}
   .top-row-main em{width:30px;min-width:30px}
   .top-row-main .avatar-wrap,.top-row-main .avatar-fallback{width:36px!important;height:36px!important;min-width:36px}
-  .top-reactions .reaction-placed{padding:2px 6px 2px 4px;font-size:.78rem}
-  .top-react-btn{width:30px;height:30px}
+  .top-reactions .reaction-placed{padding:3px 8px 3px 6px;font-size:.92rem}
+  .top-react-btn{width:35px;height:35px;font-size:1.05rem}
 }
 body.pc .top-row-main{padding:10px 14px}
