@@ -514,3 +514,12 @@ body.pc .seq{font-size:min(3.2rem,7vh)}
 .letter-tiles button,.word-slots span{width:min(52px,8vh);height:min(52px,8vh);font-size:min(1.5rem,3.6vh)}
 .key-chip{width:min(56px,8.5vh);height:min(56px,8.5vh);font-size:min(1.4rem,3.4vh)}
 .pos-grid{max-height:48vh}
+
+/* Scroll del menú: la hoja y TODO su contenido permiten desplazar en
+   vertical con el dedo (antes los botones heredaban touch-action:none
+   global y solo se podía bajar tocando los lados de la hoja).
+   El área de juego sigue con touch-action:none, sin zoom ni scroll. */
+.sheet{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain}
+.sheet *{touch-action:pan-y}
+.sheet .crop-stage,.sheet .crop-stage *{touch-action:none}
+.sheet input[type="range"]{touch-action:pan-x}
