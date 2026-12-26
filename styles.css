@@ -590,7 +590,7 @@ body.pc .seq{font-size:min(3.2rem,7vh)}
 .reaction-placed.mine{border-color:var(--gold);background:rgba(251,191,36,.22);box-shadow:0 0 0 1px rgba(251,191,36,.45)}
 .reaction-person{display:inline-flex;align-items:center;gap:4px;font-size:.78rem;font-weight:700;color:rgba(255,255,255,.92)}
 .reaction-person .avatar-wrap,.reaction-person .avatar-fallback{width:20px!important;height:20px!important;min-width:20px;font-size:.68rem}
-.reaction-person-name{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reaction-person-name{max-width:min(150px,52vw);white-space:normal;overflow-wrap:anywhere;line-height:1.15}
 .reaction-add{border:1px dashed rgba(255,255,255,.35);background:transparent;color:var(--muted);border-radius:999px;padding:4px 10px;font:inherit;font-size:.82rem;font-weight:800;cursor:pointer}
 .reaction-add:active{transform:scale(.95)}
 .reaction-palette{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;padding:8px;border:1px solid rgba(255,255,255,.14);border-radius:16px;background:rgba(255,255,255,.05)}
@@ -681,9 +681,11 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 .top-row.me{border-color:rgba(251,191,36,.65)}
 .top-row.me .top-name{color:#fde68a}
 .top-row.selected{border-color:var(--gold);box-shadow:0 0 0 1px rgba(251,191,36,.5)}
-.top-reactions{display:flex;flex-wrap:nowrap;align-items:center;gap:4px;flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden}
-.top-reactions .reaction-placed{flex-wrap:nowrap;gap:4px;padding:3px 9px 3px 7px;
+.top-reactions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;flex:0 1 auto;min-width:0;max-width:48%;overflow:visible}
+.top-reactions .reaction-placed{flex-wrap:wrap;gap:4px;padding:3px 9px 3px 7px;
   font-size:.98rem;background:rgba(10,8,24,.55);backdrop-filter:blur(3px)}
+.top-reactions .reaction-person{font-size:.76rem;gap:3px}
+.top-reactions .reaction-person-name{max-width:110px}
 .top-reactions .reaction-person .avatar-wrap,
 .top-reactions .reaction-person .avatar-fallback{width:21px!important;height:21px!important;min-width:21px;font-size:.68rem}
 .reaction-more{font-size:.8rem;font-weight:900;color:rgba(255,255,255,.85)}
@@ -722,8 +724,11 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
   body:not(.pc) .top-reactions{grid-column:3/-1;grid-row:2;
     display:flex;flex-wrap:wrap;align-items:center;gap:4px;
     max-width:none;min-width:0;overflow:visible;margin-top:5px}
-  body:not(.pc) .top-reactions .reaction-placed{flex:none;flex-wrap:nowrap;
-    padding:2px 8px 2px 6px;font-size:.92rem;white-space:nowrap}
+  body:not(.pc) .top-reactions{justify-content:flex-start}
+  body:not(.pc) .top-reactions .reaction-placed{flex:0 1 auto;flex-wrap:wrap;
+    padding:2px 8px 2px 6px;font-size:.92rem;white-space:normal;max-width:100%}
+  body:not(.pc) .top-reactions .reaction-person{font-size:.74rem}
+  body:not(.pc) .top-reactions .reaction-person-name{max-width:min(150px,55vw)}
   body:not(.pc) .top-reactions .reaction-person .avatar-wrap,
   body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
     width:19px!important;height:19px!important;min-width:19px}

@@ -2048,8 +2048,10 @@ function closePlayerCard({ save = true } = {}) {
 const syncNoticeHtml = () => {
   if (syncNotice)
     return `<p class="empty sync-note" role="status">⚠️ ${esc(syncNotice)}</p>`;
-  // La cola persistente también se anuncia: nunca es un fallo silencioso.
-  return pendingLeaderboardForCurrent()
+  // La cola pendiente solo se anuncia si de verdad sigue pendiente tras
+  // varios reintentos: un fallo pasajero no alarma a nadie.
+  const pending = pendingLeaderboardForCurrent();
+  return pending && (Number(pending.attempts) || 0) >= 3
     ? `<p class="empty sync-note" role="status">⏳ Tu marca quedó guardada en este dispositivo y se está subiendo al Top; si falla, se reintentará automáticamente.</p>`
     : "";
 };
@@ -2065,9 +2067,13 @@ function scheduleSyncRetry(epoch) {
     if (epoch === accountEpoch && access !== "choose") syncLeaderboard();
   }, delayMs);
 }
-function setSyncError(message, epoch, retry = true) {
+function setSyncError(message, epoch, retry = true, force = false) {
   if (epoch !== accountEpoch) return;
-  syncNotice = message;
+  // El reintento siempre se programa; el aviso visible solo aparece si la
+  // marca sigue pendiente tras varios intentos (o si hace falta una acción
+  // del usuario, p. ej. reconectar Google: force).
+  const attempts = Number(pendingLeaderboardForCurrent()?.attempts) || 0;
+  if (force || attempts >= 3) syncNotice = message;
   if (retry) scheduleSyncRetry(epoch);
   // Aviso discreto y visible en el Top, no fallo silencioso.
   if (!$("panel-top").classList.contains("hidden")) renderLeaderboard();
@@ -2149,7 +2155,7 @@ function placedReactionsHtml(reactions, { compact = false } = {}) {
       `<span class="reaction-person" title="${esc(person.name)}">` +
       (person.photo ? avatarHtml(person.photo)
         : `<span class="avatar-fallback">${esc((person.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`) +
-      (compact ? "" : `<span class="reaction-person-name">${esc(person.name)}</span>`) + `</span>`).join("");
+      `<span class="reaction-person-name">${esc(person.name)}</span>` + `</span>`).join("");
     const extra = compact && people.length > shown.length
       ? `<span class="reaction-more">+${people.length - shown.length}</span>` : "";
     return `<span class="reaction-placed${mine === e ? " mine" : ""}" title="${esc(people.map((x) => x.name).join(", "))}">${e}${who}${extra}</span>`;
@@ -2746,6 +2752,85 @@ function syncLeaderboard(options = {}) {
   syncChain = syncPromise.catch(() => {});
   return syncPromise;
 }
+
+/* Subida robusta de la marca: la foto/banner en dataURL (foto ≤409600 y
+   banner ≤614400 caracteres según reglas) más las reacciones conservadas
+   pueden pasar el límite de 1 MiB por documento de Firestore y tumbar
+   TODA la fila, dejando el aviso de «no se pudo subir» permanente. Por eso:
+   presupuesto total con compresión, y escritura por etapas hasta una
+   marca mínima. El récord (best) nunca queda bloqueado por la foto. */
+async function shrinkImageDataUrl(src, maxChars, maxW, maxH) {
+  if (!src || !src.startsWith("data:image/") || src.length <= maxChars) return src || "";
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = src;
+    });
+    for (const [scale, quality] of [[1,.8],[.75,.72],[.55,.65],[.4,.58],[.3,.5]]) {
+      const k = Math.min(1, maxW / (img.naturalWidth || maxW), maxH / (img.naturalHeight || maxH)) * scale;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round((img.naturalWidth || maxW) * k));
+      canvas.height = Math.max(1, Math.round((img.naturalHeight || maxH) * k));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#191927"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      let url = canvas.toDataURL("image/webp", quality);
+      if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length <= maxChars) return url;
+    }
+  } catch (err) { console.warn("[Racha] comprimir imagen para la nube", err); }
+  return ""; // mejor sin imagen en la nube que sin marca en el Top
+}
+function sanitizeReactionsForCloud(reactions) {
+  if (!reactions || typeof reactions !== "object" || Array.isArray(reactions)) return null;
+  const entries = Object.entries(reactions);
+  if (!entries.length) return null;
+  const out = {};
+  for (const [uid, value] of entries) {
+    const r = reactionOf(value);
+    if (!r.emoji) continue;
+    out[String(uid).slice(0, 128)] = { emoji: r.emoji.slice(0, 16),
+      name: String(r.name || "").slice(0, 24),
+      photo: r.photo && r.photo.length <= 200000 ? r.photo : "" };
+  }
+  if (!Object.keys(out).length) return null;
+  // Si entre todas pesan demasiado, se quedan emoji+nombre (sin fotos).
+  if (JSON.stringify(out).length > 300000)
+    for (const key of Object.keys(out)) out[key].photo = "";
+  return out;
+}
+async function writeLeaderboardRow(fb, lbRef, payload, docExists) {
+  const stages = [];
+  stages.push(["completa", () => fb.fsMod.setDoc(lbRef, payload)]);
+  if (payload.banner || payload.bannerMeta) {
+    const noBanner = { ...payload, banner: "" }; delete noBanner.bannerMeta;
+    stages.push(["sin banner", () => fb.fsMod.setDoc(lbRef, noBanner)]);
+  }
+  if (payload.photo || payload.banner || payload.photoMeta || payload.bannerMeta) {
+    const noImages = { ...payload, photo: "", banner: "" };
+    delete noImages.photoMeta; delete noImages.bannerMeta;
+    stages.push(["sin foto/banner", () => fb.fsMod.setDoc(lbRef, noImages)]);
+  }
+  // Marca mínima: si la fila ya existe, updateDoc conserva en la nube la
+  // foto/banner/reacciones que ya tenía; si no existe, se crea solo con
+  // la marca. updatedAt numérico (ms), como el resto del progreso.
+  const minimal = { name: payload.name || "Jugador",
+    displayName: payload.displayName || "", guestName: payload.guestName || "",
+    accountType: payload.accountType, best: payload.best, streak: payload.streak,
+    level: payload.level, games: payload.games, coins: payload.coins,
+    updatedAt: Date.now() };
+  stages.push(["marca mínima", () => docExists
+    ? fb.fsMod.updateDoc(lbRef, minimal)
+    : fb.fsMod.setDoc(lbRef, { ...minimal, photo: "", banner: "" })]);
+  let lastErr = null;
+  for (const [stage, write] of stages) {
+    try { await write(); return { ok: true, stage }; }
+    catch (err) {
+      lastErr = err;
+      console.warn("[Racha] sync leaderboard etapa " + stage, err?.code || err);
+    }
+  }
+  return { ok: false, error: lastErr };
+}
 async function syncLeaderboardNow(options = {}) {
   const epoch = accountEpoch;
   try {
@@ -2760,7 +2845,7 @@ async function syncLeaderboardNow(options = {}) {
       if (access === "google") { googleNeedsReconnect = true; renderAuth(); }
       setSyncError(access === "google"
         ? "Tu marca quedó guardada en este dispositivo: en Perfil toca «Reconectar Google» y se subirá al Top automáticamente."
-        : "Tu marca quedó guardada en este dispositivo y se reintentará subir al Top automáticamente.", epoch);
+        : "Tu marca quedó guardada en este dispositivo y se reintentará subir al Top automáticamente.", epoch, true, access === "google");
       return false;
     }
     const { fb, user } = session;
@@ -2814,10 +2899,21 @@ async function syncLeaderboardNow(options = {}) {
       (typeof v === "string" && v.length <= max) ? v : fallback;
     const intIn = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.floor(Number(v) || 0)));
     const metaOrNull = (m) => (m && typeof m === "object" && !Array.isArray(m)) ? m : null;
-    const name = clip(displayName(), 24);
-    const photo = safeImgSrc(fitImg(profilePhotoUrl(), 409600,
+    const name = clip(displayName(), 24) || "Jugador";
+    let photo = safeImgSrc(fitImg(profilePhotoUrl(), 409600,
       fitImg(user.photoURL, 409600)));
-    const banner = safeImgSrc(fitImg(customBanner, 614400));
+    let banner = safeImgSrc(fitImg(customBanner, 614400));
+    const reactions = sanitizeReactionsForCloud(lbData?.reactions);
+    // Presupuesto total del documento (~1 MiB en Firestore): si foto +
+    // banner + reacciones se pasan, se comprime primero el banner y
+    // luego la foto SOLO para la nube (lo local no se toca).
+    const reactionsLen = reactions ? JSON.stringify(reactions).length : 0;
+    if (photo.length + banner.length + reactionsLen > 850000) {
+      banner = await shrinkImageDataUrl(banner, 260000, 900, 300);
+      if (photo.length + banner.length + reactionsLen > 850000)
+        photo = await shrinkImageDataUrl(photo, 160000, 256, 256);
+      if (epoch !== accountEpoch) return false;
+    }
     // Sesión válida en el proyecto nuevo: el aviso de reconectar ya no aplica.
     if (access === "google" && googleNeedsReconnect) {
       googleNeedsReconnect = false; renderAuth();
@@ -2833,25 +2929,22 @@ async function syncLeaderboardNow(options = {}) {
         accountType, photo, banner,
         best: intIn(best, 0, 1000000), streak: intIn(streak, 0, 100000),
         level: intIn(level, 1, 10000), games: intIn(games, 0, 1000000),
-        coins: intIn(S.coins, 0, 1000000),
-        updatedAt: fb.fsMod.serverTimestamp()
+        coins: intIn(S.coins, 0, 10000000),
+        updatedAt: Date.now() // numérico, como el resto del progreso
       };
-      const photoMeta = cleanPhotoMeta(customPhotoMeta);
-      const bannerMeta = cleanPhotoMeta(customBannerMeta);
+      const photoMeta = photo ? cleanPhotoMeta(customPhotoMeta) : null;
+      const bannerMeta = banner ? cleanPhotoMeta(customBannerMeta) : null;
       if (photoMeta) lbPayload.photoMeta = photoMeta;
       if (bannerMeta) lbPayload.bannerMeta = bannerMeta;
       // Las reacciones que te pusieron se conservan al sincronizar.
-      if (lbData?.reactions && typeof lbData.reactions === "object" &&
-          !Array.isArray(lbData.reactions) &&
-          Object.keys(lbData.reactions).length)
-        lbPayload.reactions = lbData.reactions;
-      try {
-        await fb.fsMod.setDoc(lbRef, lbPayload); // sin merge: documento limpio
+      if (reactions) lbPayload.reactions = reactions;
+      const written = await writeLeaderboardRow(fb, lbRef, lbPayload, !!lbData);
+      if (written.ok) {
         clearPendingLeaderboard(); // solo se borra la cola tras confirmación
-      } catch (err) {
-        lbError = err;
-        markPendingLeaderboardAttempt(err);
-        console.warn("[Racha] sync leaderboard", err);
+      } else {
+        lbError = written.error;
+        markPendingLeaderboardAttempt(written.error);
+        console.warn("[Racha] sync leaderboard", written.error);
       }
     } else {
       clearPendingLeaderboard(); // sin puntos aún no hay fila pública que subir
@@ -2862,21 +2955,32 @@ async function syncLeaderboardNow(options = {}) {
     // tenga récord: así cada usuario nuevo aparece en la lista Admin.
     // La fila leaderboard se crea arriba en cuanto suma sus primeros
     // puntos (best > 0) y se actualiza en vivo al seguir sumando.
+    const userPayload = {
+      name: clip(displayName(), 80), displayName: clip(customName, 24),
+      customPhoto: fitImg(customPhoto, 409600), photoMeta: metaOrNull(customPhotoMeta),
+      banner, bannerMeta: metaOrNull(customBannerMeta),
+      customUpdatedAt: Number(customUpdatedAt) || 0, accountType,
+      email: fb.fsMod.deleteField(), // borra correo en claro de datos viejos
+      emailEnc: fb.fsMod.deleteField(), // y cualquier cifrado anterior
+      emailHash: access === "google" ? myEmailHash : "",
+      guestName: access === "guest" ? clip(guestName, 24) : "",
+      photo,
+      progress: snapshot,
+      updatedAt: Date.now()
+    };
     try {
-      await fb.fsMod.setDoc(userRef, {
-        name: clip(displayName(), 80), displayName: clip(customName, 24),
-        customPhoto: fitImg(customPhoto, 409600), photoMeta: metaOrNull(customPhotoMeta),
-        banner, bannerMeta: metaOrNull(customBannerMeta),
-        customUpdatedAt: Number(customUpdatedAt) || 0, accountType,
-        email: fb.fsMod.deleteField(), // borra correo en claro de datos viejos
-        emailEnc: fb.fsMod.deleteField(), // y cualquier cifrado anterior
-        emailHash: access === "google" ? myEmailHash : "",
-        guestName: access === "guest" ? clip(guestName, 24) : "",
-        photo,
-        progress: snapshot,
-        updatedAt: fb.fsMod.serverTimestamp()
-      }, { merge: true });
-    } catch (err) { userError = err; console.warn("[Racha] sync users", err); }
+      await fb.fsMod.setDoc(userRef, userPayload, { merge: true });
+    } catch (err) {
+      // customPhoto + photo duplican la misma imagen y con el banner
+      // pueden pasar 1 MiB: se reintenta sin imágenes, conservando el
+      // progreso. Nunca bloquea la marca del Top.
+      console.warn("[Racha] sync users, reintento sin imágenes", err?.code || err);
+      try {
+        const { customPhoto: _cp, photoMeta: _pm, banner: _b,
+          bannerMeta: _bm, photo: _ph, ...rest } = userPayload;
+        await fb.fsMod.setDoc(userRef, rest, { merge: true });
+      } catch (err2) { userError = err2; console.warn("[Racha] sync users", err2); }
+    }
     if (epoch !== accountEpoch) return false;
     rememberCloudUid(user.uid);
     if (lbError) {
