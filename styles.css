@@ -702,11 +702,31 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 .player-reactions-empty{color:rgba(255,255,255,.55);font-size:.9rem}
 .player-comments{margin-top:18px}
 .player-comments .comment{background:rgba(255,255,255,.05)}
-@media(max-width:420px){
-  .top-row-main{padding:8px 10px;gap:8px;min-height:54px}
-  .top-row-main em{width:30px;min-width:30px}
-  .top-row-main .avatar-wrap,.top-row-main .avatar-fallback{width:36px!important;height:36px!important;min-width:36px}
-  .top-reactions .reaction-placed{padding:3px 8px 3px 6px;font-size:.92rem}
-  .top-react-btn{width:35px;height:35px;font-size:1.05rem}
+/* Móvil: el nombre manda y se ve completo. Avatar/puntos/😊 compactos
+   en la primera línea y las reacciones puestas en una segunda línea
+   chica, con chips completos (nunca cortados). En PC sigue una línea. */
+@media(max-width:560px){
+  body:not(.pc) .top-row-main{display:grid;
+    grid-template-columns:26px 32px minmax(0,1fr) auto 32px;
+    column-gap:7px;row-gap:0;align-items:center;
+    padding:8px 10px;min-height:54px}
+  body:not(.pc) .top-row-main em{grid-column:1;grid-row:1;width:26px;min-width:26px;font-size:1rem}
+  body:not(.pc) .top-row-main>.avatar-wrap,
+  body:not(.pc) .top-row-main>.avatar-fallback{grid-column:2;grid-row:1;
+    width:32px!important;height:32px!important;min-width:32px;font-size:.95rem}
+  body:not(.pc) .top-row .top-name{grid-column:3;grid-row:1;min-width:0;
+    font-size:.96rem;line-height:1.15;white-space:normal;overflow:visible;
+    text-overflow:clip;overflow-wrap:anywhere}
+  body:not(.pc) .top-row-main b{grid-column:4;grid-row:1;font-size:.9rem;white-space:nowrap}
+  body:not(.pc) .top-react-btn{grid-column:5;grid-row:1;width:32px;height:32px;font-size:1rem}
+  body:not(.pc) .top-reactions{grid-column:3/-1;grid-row:2;
+    display:flex;flex-wrap:wrap;align-items:center;gap:4px;
+    max-width:none;min-width:0;overflow:visible;margin-top:5px}
+  body:not(.pc) .top-reactions .reaction-placed{flex:none;flex-wrap:nowrap;
+    padding:2px 8px 2px 6px;font-size:.92rem;white-space:nowrap}
+  body:not(.pc) .top-reactions .reaction-person .avatar-wrap,
+  body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
+    width:19px!important;height:19px!important;min-width:19px}
+  body:not(.pc) .top-row .player-palette{margin:0 10px 10px}
 }
 body.pc .top-row-main{padding:10px 14px}
