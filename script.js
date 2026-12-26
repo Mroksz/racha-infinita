@@ -1689,6 +1689,8 @@ function adoptGoogleUser(user) {
     setAccess("google", nextProfile);
   }
   rememberCloudUid(user.uid);
+  clearSyncError(); // ya hay sesión en el proyecto nuevo: aviso obsoleto fuera
+  if (!$("panel-top").classList.contains("hidden")) renderLeaderboard();
   $("authMsg").textContent = "";
   toast("👋 ¡Hola, " + (nextProfile.name.split(" ")[0] || "jugador") + "!");
   const epoch = accountEpoch;
@@ -1712,7 +1714,9 @@ async function startGoogleLogin() {
     const fb = fbInstance || await firebaseReady();
     if (!fb) throw Object.assign(new Error("sin Firebase"), { code: "auth/internal-error" });
     const provider = new fb.authMod.GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: "select_account" });
+    provider.setCustomParameters(access === "google" && profile?.email
+      ? { prompt: "select_account", login_hint: profile.email }
+      : { prompt: "select_account" });
     try {
       const { user } = await fb.authMod.signInWithPopup(fb.auth, provider);
       adoptGoogleUser(user);
@@ -1828,6 +1832,7 @@ async function resolveFirebaseUser() {
     if (current && !current.isAnonymous &&
         String(current.email || "").toLowerCase() === expectedEmail) {
       rememberCloudUid(current.uid);
+      if (googleNeedsReconnect) { googleNeedsReconnect = false; renderAuth(); }
       return { fb, user: current };
     }
     if (current) { try { await fb.authMod.signOut(fb.auth); } catch {} }
@@ -1901,17 +1906,17 @@ async function renderLeaderboard() {
         best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
         lastPlayed:store.get(pkey("lastPlayed"), null) } : null;
   const localHtml = localRow
-    ? `<ol class="top-list"><li class="top-row me${safeImgSrc(localRow.banner) ? " has-banner" : ""}" data-key="${esc(playerKeyOf(localRow))}">${bannerHtml(localRow.banner, localRow.bannerMeta, "top-banner")}<em>🏆</em>` +
+    ? `<ol class="top-list"><li class="top-row me" data-key="${esc(playerKeyOf(localRow))}"><em>🏆</em>` +
       `${avatarHtml(localRow.photo, localRow.photoMeta)}` +
       `<span class="top-name">${esc(localRow.name)} (tú)</span><b>${localRow.best} pts</b></li></ol>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
     leaderboardCache = localRow ? [localRow] : [];
-    box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}${localHtml}
+    box.innerHTML = `${syncNoticeHtml()}${localHtml}
       <p class="empty">La tabla global se activa al conectar Firebase. Por ahora tu récord vive en este navegador.</p>`;
     bindTopRows(box);
     return;
   }
-  if (!leaderboardCache) box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
+  if (!leaderboardCache) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
     const fb = await firebaseReady();
     // Colección completa (hasta 100) SIN orderBy: orderBy("best") excluiría
@@ -1960,9 +1965,9 @@ async function renderLeaderboard() {
       (Number(b.lastPlayed)||0) - (Number(a.lastPlayed)||0) ||
       String(a.name||"").localeCompare(String(b.name||"")));
     leaderboardCache = rows.slice(0, 100);
-    box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}` + (leaderboardCache.length
+    box.innerHTML = `${syncNoticeHtml()}` + (leaderboardCache.length
       ? "<ol class=\"top-list\">" + leaderboardCache.map((r, i) =>
-          `<li class="top-row${isOwnRow(r) ? " me" : ""}${safeImgSrc(r.banner) ? " has-banner" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas">${bannerHtml(r.banner, r.bannerMeta, "top-banner")}<em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${avatarHtml(r.photo, r.photoMeta)}` +
+          `<li class="top-row${isOwnRow(r) ? " me" : ""}${playerKeyOf(r) === selectedPlayerKey ? " selected" : ""}" data-i="${i}" data-key="${esc(playerKeyOf(r))}" role="button" tabindex="0" aria-expanded="${playerKeyOf(r) === selectedPlayerKey}" title="Ver estadísticas"><em>${["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>${avatarHtml(r.photo, r.photoMeta)}` +
           `<span class="top-name">${esc(r.name || "Jugador")}${isOwnRow(r) ? " (tú)" : ""}</span><b>${Number(r.best) || 0} pts</b></li>`).join("") + "</ol>"
       : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
     bindTopRows(box);
@@ -1977,7 +1982,7 @@ async function renderLeaderboard() {
     console.warn("[Racha] renderLeaderboard", err);
     if (token !== leaderboardToken) return;
     leaderboardCache = localRow ? [localRow] : [];
-    box.innerHTML = `<h3>🌎 Top global</h3>${syncNoticeHtml()}${localHtml}
+    box.innerHTML = `${syncNoticeHtml()}${localHtml}
       <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
     bindTopRows(box);
   }
@@ -2154,37 +2159,59 @@ async function syncLeaderboardNow(options = {}) {
     saveProgress(false);
     const snapshot = progressSnapshot();
     const accountType = access === "google" ? "google" : "guest";
-    const name = displayName();
-    const photo = profilePhotoUrl() || user.photoURL || "";
+    const clip = (v, max) => String(v || "").slice(0, max);
+    const fitImg = (v, max, fallback = "") =>
+      (typeof v === "string" && v.length <= max) ? v : fallback;
+    const intIn = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.floor(Number(v) || 0)));
+    const metaOrNull = (m) => (m && typeof m === "object" && !Array.isArray(m)) ? m : null;
+    const name = clip(displayName(), 24);
+    const photo = fitImg(profilePhotoUrl(), 409600, fitImg(user.photoURL, 409600));
+    const banner = fitImg(customBanner, 614400);
+    // Sesión válida en el proyecto nuevo: el aviso de reconectar ya no aplica.
+    if (access === "google" && googleNeedsReconnect) {
+      googleNeedsReconnect = false; renderAuth();
+    }
+    let lbError = null, userError = null;
     if (best > 0) {
-      await fb.fsMod.setDoc(lbRef, {
-        name, displayName: customName, photoMeta: customPhotoMeta,
-        banner: customBanner, bannerMeta: customBannerMeta,
-        accountType, guestName: access === "guest" ? guestName : "", photo,
-        best, streak, level, games, lastPlayed: snapshot.lastPlayed,
-        updatedAt: fb.fsMod.serverTimestamp()
-      }, { merge: true });
+      try {
+        await fb.fsMod.setDoc(lbRef, {
+          name, displayName: clip(customName, 24),
+          guestName: access === "guest" ? clip(guestName, 24) : "",
+          accountType, photo, photoMeta: metaOrNull(customPhotoMeta),
+          banner, bannerMeta: metaOrNull(customBannerMeta),
+          best: intIn(best, 0, 1000000), streak: intIn(streak, 0, 100000),
+          level: intIn(level, 1, 10000), games: intIn(games, 0, 1000000),
+          lastPlayed: snapshot.lastPlayed || null,
+          updatedAt: fb.fsMod.serverTimestamp()
+        }); // sin merge: documento limpio, solo campos permitidos
+      } catch (err) { lbError = err; console.warn("[Racha] sync leaderboard", err); }
     }
     if (epoch !== accountEpoch) return false;
     // Progreso completo en la nube por usuario (Google o invitado), aunque
     // aún no tenga récord: así el admin ve a todos los que ya jugaron.
-    await fb.fsMod.setDoc(userRef, {
-      name, displayName: customName, customPhoto, photoMeta: customPhotoMeta,
-      banner: customBanner, bannerMeta: customBannerMeta,
-      customUpdatedAt, accountType,
-      email: fb.fsMod.deleteField(), // borra correo en claro de datos viejos
-      emailEnc: fb.fsMod.deleteField(), // y cualquier cifrado anterior
-      emailHash: access === "google" ? myEmailHash : "",
-      guestName: access === "guest" ? guestName : "",
-      photo,
-      progress: snapshot,
-      updatedAt: fb.fsMod.serverTimestamp()
-    }, { merge: true });
+    try {
+      await fb.fsMod.setDoc(userRef, {
+        name: clip(displayName(), 80), displayName: clip(customName, 24),
+        customPhoto: fitImg(customPhoto, 409600), photoMeta: metaOrNull(customPhotoMeta),
+        banner, bannerMeta: metaOrNull(customBannerMeta),
+        customUpdatedAt: Number(customUpdatedAt) || 0, accountType,
+        email: fb.fsMod.deleteField(), // borra correo en claro de datos viejos
+        emailEnc: fb.fsMod.deleteField(), // y cualquier cifrado anterior
+        emailHash: access === "google" ? myEmailHash : "",
+        guestName: access === "guest" ? clip(guestName, 24) : "",
+        photo,
+        progress: snapshot,
+        updatedAt: fb.fsMod.serverTimestamp()
+      }, { merge: true });
+    } catch (err) { userError = err; console.warn("[Racha] sync users", err); }
+    if (epoch !== accountEpoch) return false;
     rememberCloudUid(user.uid);
-    if (access === "google" && googleNeedsReconnect) {
-      googleNeedsReconnect = false; renderAuth();
+    if (lbError) {
+      setSyncError("No se pudo subir tu marca, reintentando…", epoch);
+      return false;
     }
-    clearSyncError();
+    clearSyncError(); // la subida funcionó: el aviso se quita
+    if (userError) scheduleSyncRetry(epoch); // reintenta sin alarmar
     if (options.render !== false && epoch === accountEpoch) renderLeaderboard();
     return true;
   } catch (err) {
@@ -2197,14 +2224,17 @@ async function syncLeaderboardNow(options = {}) {
 
 
 /* ---------- Comentarios del Top global (Firestore, en vivo) ----------
-   Colección comments: {uid, name, photo, photoMeta, text, createdAt,
-   reactions: {uid: emoji}} — una reacción por usuario por comentario.
+   Colección comments: {uid, name, photo, text, createdAt,
+   reactions: {uid: {emoji, name, photo}}} — una reacción por usuario
+   por comentario, con quién la puso. Se lee también el formato viejo
+   reactions: {uid: emoji}. Solo se muestran las reacciones ya puestas
+   (emoji + foto/nombre); la paleta completa se abre con «😊 Reaccionar».
    Se escuchan los últimos 50 (createdAt desc) y se muestran en orden
    cronológico. Todo texto/nombre se escapa antes de pintarse. */
 const COMMENT_REACTIONS = ["❤️","🔥","👏","😂","😮","😢","😡","👍","👎","🎉","💯","🤯","🫡","👀"];
 const COMMENT_MAX = 280;
 let commentsCache = [], commentsLoaded = false, commentsUnsub = null;
-let commentsError = "", commentSending = false;
+let commentsError = "", commentSending = false, openReactionPaletteFor = null;
 const canComment = () => access === "google" || (access === "guest" && !!guestName.trim());
 function relativeTime(ts) {
   if (!ts) return "ahora";
@@ -2226,6 +2256,30 @@ function renderCommentComposer() {
   invite.classList.toggle("hidden", ok);
   if (ok) $("commentAvatar").innerHTML = avatarHtml(profilePhotoUrl(), customPhotoMeta);
 }
+// Normaliza una reacción: formato nuevo {emoji,name,photo} o viejo "emoji".
+function reactionOf(value) {
+  if (typeof value === "string") return { emoji: value, name: "", photo: "" };
+  if (value && typeof value === "object")
+    return { emoji: String(value.emoji || ""), name: String(value.name || ""),
+      photo: safeImgSrc(value.photo) };
+  return { emoji: "", name: "", photo: "" };
+}
+// Nombre/foto de quien reaccionó: lo guardado, o respaldo del top/autor/tú
+// (reacciones viejas sin nombre/foto).
+function reactionPerson(uid, reaction, comment, myUid) {
+  let name = reaction.name, photo = reaction.photo;
+  if (!name || !photo) {
+    const row = (leaderboardCache || []).find((r) => r.uid === uid);
+    if (row) { name = name || row.name || ""; photo = photo || safeImgSrc(row.photo); }
+  }
+  if ((!name || !photo) && comment && comment.uid === uid) {
+    name = name || comment.name || ""; photo = photo || safeImgSrc(comment.photo);
+  }
+  if ((!name || !photo) && myUid && uid === myUid) {
+    name = name || displayName(); photo = photo || safeImgSrc(profilePhotoUrl());
+  }
+  return { uid, name: name || "Jugador", photo: photo || "" };
+}
 function renderComments() {
   const list = $("commentsList");
   if (!list) return;
@@ -2245,10 +2299,30 @@ function renderComments() {
   // Cronológico: el más viejo arriba, el más nuevo abajo (como un chat).
   list.innerHTML = [...commentsCache].reverse().map((c) => {
     const reactions = (c.reactions && typeof c.reactions === "object") ? c.reactions : {};
-    const counts = {};
-    Object.values(reactions).forEach((e) => { if (COMMENT_REACTIONS.includes(e)) counts[e] = (counts[e] || 0) + 1; });
-    const mine = myUid ? reactions[myUid] : null;
+    // Solo las reacciones ya puestas, agrupadas por emoji con quién las puso.
+    const groups = new Map();
+    Object.entries(reactions).forEach(([uid, value]) => {
+      const reaction = reactionOf(value);
+      if (!COMMENT_REACTIONS.includes(reaction.emoji)) return;
+      if (!groups.has(reaction.emoji)) groups.set(reaction.emoji, []);
+      groups.get(reaction.emoji).push(reactionPerson(uid, reaction, c, myUid));
+    });
+    const mine = myUid ? reactionOf(reactions[myUid]).emoji : "";
     const isMine = !!myUid && c.uid === myUid;
+    const placedHtml = COMMENT_REACTIONS.filter((e) => groups.has(e)).map((e) => {
+      const people = groups.get(e);
+      const who = people.map((person) =>
+        `<span class="reaction-person" title="${esc(person.name)}">` +
+        (person.photo ? avatarHtml(person.photo) : `<span class="avatar-fallback">${esc((person.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`) +
+        `<span class="reaction-person-name">${esc(person.name)}</span></span>`).join("");
+      return `<span class="reaction-placed${mine === e ? " mine" : ""}" title="${esc(people.map((x) => x.name).join(", "))}">${e}${who}</span>`;
+    }).join("");
+    const paletteOpen = openReactionPaletteFor === c.id;
+    const paletteHtml = paletteOpen
+      ? `<div class="reaction-palette" role="group" aria-label="Elige tu reacción">` +
+        COMMENT_REACTIONS.map((e) =>
+          `<button type="button" class="reaction-btn${mine === e ? " mine" : ""}" data-react="${esc(c.id)}" data-emoji="${e}" aria-pressed="${mine === e}" title="${mine === e ? "Quitar tu reacción" : "Reaccionar con " + e}">${e}</button>`).join("") +
+        `</div>` : "";
     return `<article class="comment" data-id="${esc(c.id)}">` +
       avatarHtml(safeImgSrc(c.photo), c.photoMeta) +
       `<div class="comment-main">` +
@@ -2257,12 +2331,16 @@ function renderComments() {
         ((isMine || isAdmin()) ? `<button type="button" class="comment-delete" data-delete="${esc(c.id)}" aria-label="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}" title="${isMine ? "Borrar mi comentario" : "Borrar comentario (admin)"}">🗑️</button>` : "") +
         `</div>` +
         `<p class="comment-text">${esc(c.text || "")}</p>` +
-        `<div class="reaction-row" role="group" aria-label="Reaccionar">` +
-          COMMENT_REACTIONS.map((e) =>
-            `<button type="button" class="reaction-btn${mine === e ? " mine" : ""}" data-react="${esc(c.id)}" data-emoji="${e}" aria-pressed="${mine === e}" title="Reaccionar con ${e}">${e}${counts[e] ? `<b>${counts[e]}</b>` : ""}</button>`).join("") +
-        `</div>` +
+        `<div class="reaction-row">` + placedHtml +
+          `<button type="button" class="reaction-add" data-palette="${esc(c.id)}" aria-expanded="${paletteOpen}">${paletteOpen ? "✕ Cerrar" : "😊 Reaccionar"}</button>` +
+        `</div>` + paletteHtml +
       `</div></article>`;
   }).join("");
+  list.querySelectorAll("[data-palette]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      openReactionPaletteFor = openReactionPaletteFor === btn.dataset.palette ? null : btn.dataset.palette;
+      renderComments();
+    }));
   list.querySelectorAll("[data-react]").forEach((btn) =>
     btn.addEventListener("click", () => toggleReaction(btn.dataset.react, btn.dataset.emoji)));
   list.querySelectorAll("[data-delete]").forEach((btn) =>
@@ -2361,17 +2439,20 @@ async function toggleReaction(commentId, emoji) {
     if (!session) return;
     const { fb, user } = session;
     const comment = target = commentsCache.find((c) => c.id === commentId);
-    const current = comment?.reactions?.[user.uid];
+    const current = reactionOf(comment?.reactions?.[user.uid]).emoji;
     prevReactions = comment ? { ...(comment.reactions || {}) } : null;
     // Optimista: se marca al instante; onSnapshot confirma el conteo real.
     if (comment) {
       comment.reactions = { ...(comment.reactions || {}) };
       if (current === emoji) delete comment.reactions[user.uid];
-      else comment.reactions[user.uid] = emoji;
+      else comment.reactions[user.uid] = { emoji, name: displayName(),
+        photo: safeImgSrc(profilePhotoUrl() || user.photoURL || "") };
+      openReactionPaletteFor = null;
       renderComments();
     }
     await fb.fsMod.updateDoc(fb.fsMod.doc(fb.db, "comments", commentId), {
-      ["reactions." + user.uid]: current === emoji ? fb.fsMod.deleteField() : emoji
+      ["reactions." + user.uid]: current === emoji ? fb.fsMod.deleteField()
+        : { emoji, name: displayName(), photo: safeImgSrc(profilePhotoUrl() || user.photoURL || "") }
     });
     $("commentMsg").textContent = "";
   } catch (err) {
@@ -2403,7 +2484,8 @@ $("commentInput").addEventListener("input", () => {
   $("commentCount").textContent = `${$("commentInput").value.length}/${COMMENT_MAX}`;
 });
 $("commentInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendComment(); }
+  // Enter envía el comentario; Shift+Enter deja salto de línea.
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendComment(); }
 });
 $("commentGoProfile").addEventListener("click", () => showPanel("profile"));
 
@@ -2632,10 +2714,10 @@ const MANUAL_GENERAL = [
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
     win:"En 🌎 Top global manda quien tenga más puntos. Toca a un jugador para ver sus estadísticas y vuelve a tocarlo (o la ✕) para cerrar.",
-    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); se ven en tu perfil, en tu fila del top y en tus estadísticas, sin afectar tu progreso." },
+    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); se ven en tu perfil y en tus estadísticas, sin afectar tu progreso." },
   { icon:"💬", name:"Comentarios y reacciones", how:"Debajo del 🌎 Top global está la sección 💬 Comentarios: se actualiza en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
-    win:"Comenta con Google o como invitado con nombre (máx. 280 caracteres) y borra tu propio comentario con 🗑️ cuando quieras.",
-    controls:"Reacciona a cada comentario con ❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀: desliza la fila de reacciones, toca una para ponerla y tócala otra vez para quitarla. Solo una reacción por usuario en cada comentario; la tuya queda marcada en dorado." },
+    win:"Comenta con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Borra tu propio comentario con 🗑️ cuando quieras.",
+    controls:"En cada comentario solo se ven las reacciones ya puestas, con la foto y el nombre de quien las puso. Toca «😊 Reaccionar» para abrir la paleta (❤️ 🔥 👏 😂 😮 😢 😡 👍 👎 🎉 💯 🤯 🫡 👀), elige una y toca la misma otra vez para quitarla. Solo una reacción por usuario en cada comentario; la tuya queda marcada en dorado." },
   { icon:"🛡️", name:"Admin (solo Jaret)", how:"La pestaña 🛡️ Admin solo aparece en la cuenta del admin. Ahí se ven todos los jugadores (Google e invitados) con su progreso completo, sin correos.",
     win:"Al tocar un jugador, el admin puede ♻️ Reiniciar su marca (récord, racha, nivel y partidas en 0) o 🚫 Quitarlo del top, siempre con confirmación antes. También puede borrar cualquier comentario del Top con 🗑️.",
     controls:"Solo la cuenta admin ve estas opciones; para los demás jugadores no existen." }
