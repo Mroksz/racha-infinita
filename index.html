@@ -15,7 +15,7 @@
 <meta property="og:description" content="Retos cortos, rachas y niveles en un feed que nunca se acaba. ¿Cuánto aguantas?">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%237c3aed'/%3E%3Ctext x='50' y='70' font-size='58' text-anchor='middle'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=20261226-23">
+<link rel="stylesheet" href="styles.css?v=20261226-24">
 </head>
 <body>
 <div class="phone" id="phone">
@@ -95,6 +95,8 @@
         <button id="startBtn" class="big-btn">▶ Jugar</button>
         <button id="rushBtn" class="big-btn rush-btn" type="button">⚡ Contrarreloj 60s</button>
         <p class="rush-best" id="rushBest"></p>
+        <button id="hardcoreBtn" class="big-btn hardcore-btn" type="button">💀 Hardcore</button>
+        <p class="rush-best hardcore-best" id="hardcoreBest"></p>
         <div class="how"><span>👆 Toca</span><span>↔️ Desliza</span><span>🧠 Memoriza</span><span>⚡ Reacciona</span></div>
       </section>
       <section class="menu-panel hidden" id="panel-profile">
@@ -178,6 +180,10 @@
       </section>
       <section class="menu-panel hidden" id="panel-top">
         <div class="top-head"><strong>🌎 Top global <small class="top-hint">toca un jugador para ver su perfil</small></strong><button type="button" class="refresh-btn" id="refreshTop" aria-label="Actualizar el top"><span class="refresh-icon" aria-hidden="true">↻</span><span class="refresh-label">Actualizar</span></button></div>
+        <div class="top-board-tabs" role="tablist" aria-label="Tabla del top">
+          <button type="button" class="top-board-tab active" data-top-board="general" role="tab" aria-selected="true">🌎 General</button>
+          <button type="button" class="top-board-tab" data-top-board="hardcore" role="tab" aria-selected="false">💀 Hardcore</button>
+        </div>
         <div class="leaderboard" id="leaderboard"></div>
         <div class="player-card hidden" id="playerCard"></div>
       </section>
@@ -214,7 +220,7 @@
     </div>
   </div>
 </div>
-<script src="config.js?v=20261226-23"></script>
-<script src="script.js?v=20261226-23"></script>
+<script src="config.js?v=20261226-24"></script>
+<script src="script.js?v=20261226-24"></script>
 </body>
 </html>

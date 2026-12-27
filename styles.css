@@ -996,3 +996,17 @@ body.pc .big-number{font-size:min(3rem,7vh)}
 .rush-btn{background:linear-gradient(90deg,#f59e0b,#ef4444)!important;
   box-shadow:0 16px 38px rgba(245,158,11,.35)!important;margin-top:10px!important}
 .rush-best{margin:8px 0 0;text-align:center;color:var(--muted);font-size:.88rem;font-weight:700}
+
+/* 💀 Hardcore: botón, selector de tabla y filas minimalistas */
+.hardcore-btn{background:linear-gradient(90deg,#111827,#7f1d1d)!important;
+  box-shadow:0 16px 38px rgba(127,29,29,.45)!important;border:1px solid rgba(248,113,113,.45)}
+.hardcore-best{color:#fca5a5}
+.top-board-tabs{display:flex;gap:8px;margin:0 0 12px}
+.top-board-tab{flex:1;border:1px solid rgba(255,255,255,.14);border-radius:999px;
+  padding:9px 10px;background:rgba(255,255,255,.05);color:var(--muted);
+  font:inherit;font-weight:900;cursor:pointer;touch-action:pan-y}
+.top-board-tab.active{background:linear-gradient(90deg,var(--accent),var(--pink));
+  color:#fff;border-color:transparent}
+.top-board-tab[data-top-board="hardcore"].active{
+  background:linear-gradient(90deg,#111827,#7f1d1d);border-color:rgba(248,113,113,.5)}
+body.pc .top-board-tabs{max-width:420px}

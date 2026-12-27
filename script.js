@@ -157,6 +157,8 @@ const S = {
   best: progressGet("best", 0), bestStreak: progressGet("bestStreak", 0),
   bestLevel: progressGet("bestLevel", 1), games: progressGet("games", 0),
   mode: "normal", rushBest: progressGet("rushBest", 0), rushLeft: 60, rushTimer: 0,
+  hardcoreBest: progressGet("hardcoreBest", 0), hardcoreBestStreak: progressGet("hardcoreBestStreak", 0),
+  hardcoreGames: progressGet("hardcoreGames", 0),
   deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true, bestAtStart: 0,
   // Máquina de fases para el watchdog: idle | round | transition | over.
   phase: "idle", phaseAt: Date.now(), transitionSeq: 0, advanceTimer: 0, advanceToOver: false
@@ -168,6 +170,8 @@ function saveProgress(touch = false) {
   progressSet("coins", S.coins); progressSet("best", S.best);
   progressSet("bestStreak", S.bestStreak); progressSet("bestLevel", S.bestLevel);
   progressSet("games", S.games); progressSet("rushBest", S.rushBest);
+  progressSet("hardcoreBest", S.hardcoreBest); progressSet("hardcoreBestStreak", S.hardcoreBestStreak);
+  progressSet("hardcoreGames", S.hardcoreGames);
   if (touch) progressSet("updatedAt", Date.now());
 }
 function touchProgress() {
@@ -177,6 +181,7 @@ function touchProgress() {
 }
 function progressSnapshot() {
   return { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, rushBest:S.rushBest,
+    hardcoreBest:S.hardcoreBest, hardcoreBestStreak:S.hardcoreBestStreak, hardcoreGames:S.hardcoreGames,
     games:S.games, lastPlayed:store.get(pkey("lastPlayed"), null),
     updatedAt:store.get(pkey("updatedAt"), 0) || 0, history:loadHistory() };
 }
@@ -189,6 +194,9 @@ function mergeCloudProgress(cloud) {
   S.bestLevel = Math.max(S.bestLevel, Number(cloud.bestLevel) || 1);
   S.games = Math.max(S.games, Number(cloud.games) || 0);
   S.rushBest = Math.max(S.rushBest, Number(cloud.rushBest) || 0);
+  S.hardcoreBest = Math.max(S.hardcoreBest, Number(cloud.hardcoreBest) || 0);
+  S.hardcoreBestStreak = Math.max(S.hardcoreBestStreak, Number(cloud.hardcoreBestStreak) || 0);
+  S.hardcoreGames = Math.max(S.hardcoreGames, Number(cloud.hardcoreGames) || 0);
   // Monedas: manda la copia más reciente (así gastar monedas no “revive” saldo viejo).
   if (cloudUpdated > localUpdated && cloud.coins != null) S.coins = Number(cloud.coins) || 0;
   const last = Math.max(store.get(pkey("lastPlayed"), 0) || 0, Number(cloud.lastPlayed) || 0);
@@ -257,9 +265,57 @@ function markPendingLeaderboardAttempt(err) {
       : x);
   savePendingLeaderboardQueue(list);
 }
+/* Cola persistente del Top Hardcore (hardcore/{uid}), igual que la
+   general: se guarda antes de subir y solo se borra cuando Firestore
+   confirma. Si las reglas de hardcore aún no están, se reintenta sola. */
+const PENDING_HARDCORE_KEY = "pendingHardcoreSync";
+function pendingHardcoreQueue() {
+  const list = store.get(PENDING_HARDCORE_KEY, []);
+  return Array.isArray(list) ? list.filter((x) => x && x.accountId) : [];
+}
+function savePendingHardcoreQueue(list) {
+  if (list.length) store.set(PENDING_HARDCORE_KEY, list.slice(-10));
+  else store.remove(PENDING_HARDCORE_KEY);
+}
+function pendingHardcoreForCurrent() {
+  if (access === "choose") return null;
+  return pendingHardcoreQueue().find((x) => x.accountId === accountId()) || null;
+}
+function queueHardcoreSync(reason = "sync") {
+  if (access === "choose" || S.hardcoreBest <= 0) return null;
+  const id = accountId();
+  const list = pendingHardcoreQueue();
+  const idx = list.findIndex((x) => x.accountId === id);
+  const prev = idx >= 0 ? list[idx] : {};
+  const entry = {
+    accountId: id, uid: storedCloudUid() || prev.uid || null,
+    best: Math.max(Number(prev.best) || 0, Number(S.hardcoreBest) || 0),
+    streak: Math.max(Number(prev.streak) || 0, Number(S.hardcoreBestStreak) || 0),
+    games: Math.max(Number(prev.games) || 0, Number(S.hardcoreGames) || 0),
+    attempts: Number(prev.attempts) || 0, reason,
+    queuedAt: Number(prev.queuedAt) || Date.now(), updatedAt: Date.now(),
+    lastAttemptAt: Number(prev.lastAttemptAt) || 0, lastError: prev.lastError || ""
+  };
+  if (idx >= 0) list[idx] = entry; else list.push(entry);
+  savePendingHardcoreQueue(list);
+  return entry;
+}
+function clearPendingHardcore(id = accountId()) {
+  savePendingHardcoreQueue(pendingHardcoreQueue().filter((x) => x.accountId !== id));
+}
+function markPendingHardcoreAttempt(err) {
+  const entry = pendingHardcoreForCurrent();
+  if (!entry) return;
+  savePendingHardcoreQueue(pendingHardcoreQueue().map((x) =>
+    x.accountId === entry.accountId
+      ? { ...x, attempts: (Number(x.attempts) || 0) + 1, lastAttemptAt: Date.now(),
+          lastError: String(err?.code || err?.message || "sync-error").slice(0, 120) }
+      : x));
+}
 function scheduleCloudSync() {
   if (access === "choose" || !window.RACHA_FIREBASE_CONFIG) return;
   queueLeaderboardSync("score"); // persistente desde el acierto, antes del debounce
+  queueHardcoreSync("score");
   clearTimeout(cloudSyncTimer);
   const epoch = accountEpoch;
   // Debounce corto: al sumar puntos la marca sube casi en vivo (crea la
@@ -274,6 +330,9 @@ function loadProgress() {
   S.bestStreak = progressGet("bestStreak", 0);
   S.bestLevel = progressGet("bestLevel", 1); S.games = progressGet("games", 0);
   S.rushBest = progressGet("rushBest", 0);
+  S.hardcoreBest = progressGet("hardcoreBest", 0);
+  S.hardcoreBestStreak = progressGet("hardcoreBestStreak", 0);
+  S.hardcoreGames = progressGet("hardcoreGames", 0);
 }
 
 /* ---------- Sonido (WebAudio, sin archivos) ---------- */
@@ -347,24 +406,26 @@ function hud() {
   $("coins").textContent = S.coins;
   $("hearts").textContent = S.mode === "rush" && S.playing
     ? "⏱️ " + Math.max(0, Math.ceil(S.rushLeft)) + "s"
+    : S.mode === "hardcore" && S.playing ? "💀 1 vida"
     : "❤️".repeat(Math.max(0, S.lives)) + "🖤".repeat(Math.max(0, 3 - S.lives));
   $("level").textContent = S.level;
   $("streak").textContent = S.streak;
-  $("best").textContent = S.mode === "rush" ? Math.max(S.rushBest, S.score) : Math.max(S.best, S.score);
+  $("best").textContent = S.mode === "rush" ? Math.max(S.rushBest, S.score)
+    : S.mode === "hardcore" ? Math.max(S.hardcoreBest, S.score) : Math.max(S.best, S.score);
   $("xpFill").style.width = (S.xp % 5) * 20 + "%";
   $("comboLabel").textContent = "Combo x" + combo();
   $("roundLabel").textContent = "Reto " + S.round;
   $("likes").textContent = (S.likes % 10) + "/10";
   $("soundBtn").textContent = S.sound ? "🔊" : "🔇";
   $("diffLabel").textContent = "⚡ " + baseTime().toFixed(1) + "s";
-  const perks = S.level >= 5; // ventajas desde nivel 5
+  const perks = S.level >= 5 && S.mode !== "hardcore"; // ventajas desde nivel 5, nunca en Hardcore
   const canUse = S.playing && !S.paused && !S.locked && perks;
   $("likeBtn").disabled = !(S.playing && !S.paused && perks);
   $("timeBtn").disabled = !canUse || S.coins < 20;
   $("skipBtn").disabled = !canUse || S.coins < 15;
   ["likeBtn","timeBtn","skipBtn"].forEach((id) => {
     $(id).classList.toggle("locked", !perks);
-    $(id).title = perks ? "" : "Ventajas desde el nivel 5";
+    $(id).title = perks ? "" : S.mode === "hardcore" ? "Sin ventajas en Hardcore 💀" : "Ventajas desde el nivel 5";
   });
 }
 const combo = () => 1 + Math.min(4, Math.floor(S.streak / 5));
@@ -388,7 +449,12 @@ function burst(emoji = "✨") {
 }
 
 /* ---------- Temporizador del reto ---------- */
-function startTimer(seconds) {
+function startTimer(seconds, raw = false) {
+  // Hardcore: tiempo súper corto contando. Cada temporizador se recorta
+  // (sin bajar de ~1.6s para que siga siendo jugable); raw=true al
+  // reanudar de pausa para no recortar dos veces lo que ya quedaba.
+  if (S.mode === "hardcore" && !raw)
+    seconds = clamp(Math.min(seconds, Math.max(baseTime(), seconds * 0.6)), 1.6, 6);
   S.duration = seconds * 1000;
   S.deadline = performance.now() + S.duration;
   cancelAnimationFrame(S.raf);
@@ -405,7 +471,9 @@ function startTimer(seconds) {
   S.raf = requestAnimationFrame(tick);
 }
 const timeLeftFrac = () => clamp((S.deadline - performance.now()) / S.duration, 0, 1);
-const baseTime = () => clamp(7.2 - (S.level - 1) * 0.55, 2.8, 7.2); // más lejos = menos tiempo
+const baseTime = () => S.mode === "hardcore"
+  ? clamp(3.5 - Math.max(0, S.level - 6) * 0.3 - Math.floor(S.round / 10) * 0.1, 1.8, 3.5)
+  : clamp(7.2 - (S.level - 1) * 0.55, 2.8, 7.2); // más lejos = menos tiempo
 
 /* ---------- Flujo del juego ---------- */
 function setCard(tag, title, hint) {
@@ -444,11 +512,15 @@ function win(points = 100) {
   if (S.locked || S.paused || !S.playing) return; S.locked = true;
   setPhase("transition");
   cancelAnimationFrame(S.raf); cleanup();
-  scheduleAdvance(S.mode === "rush" ? 380 : 620, false);
+  scheduleAdvance(S.mode === "rush" ? 380 : S.mode === "hardcore" ? 450 : 620, false);
   safeCall(() => {
-    const gained = Math.round((points + timeLeftFrac() * 60) * combo());
+    const gained = Math.round((points + timeLeftFrac() * 60) * combo() * (S.mode === "hardcore" ? 2 : 1)); // Hardcore paga doble
     S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
     if (S.mode === "rush") { if (S.score > S.rushBest) { S.rushBest = S.score; progressSet("rushBest", S.rushBest); } }
+    else if (S.mode === "hardcore") {
+      if (S.score > S.hardcoreBest) { S.hardcoreBest = S.score; progressSet("hardcoreBest", S.hardcoreBest); }
+      if (S.bestStreakRun > S.hardcoreBestStreak) { S.hardcoreBestStreak = S.bestStreakRun; progressSet("hardcoreBestStreak", S.hardcoreBestStreak); }
+    }
     else if (S.score > S.best) { S.best = S.score; progressSet("best", S.best); }
     S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun); progressSet("bestStreak", S.bestStreak);
     animateScore();
@@ -461,12 +533,12 @@ function win(points = 100) {
     sfx.good(); if (coinGain >= 8) sfx.coin(); buzz(25); burst();
     if (S.xp % 5 === 0) {
       S.level++; sfx.level();
-      S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel);
+      if (S.mode !== "hardcore") { S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel); }
       const unlock = {2:"🧠 ¡Retos cerebrales: espejos y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
-        4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
+        4:"⚖️ ¡Comparar expresiones y lógica doble!",5: S.mode === "hardcore" ? "💀 Nivel 5… y sigue sin ventajas" : "🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
         6:"💀 Cuadrículas 4×4 y sumas más grandes",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
       delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
-      if (S.mode !== "rush" && S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
+      if (S.mode === "normal" && S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
     }
     touchProgress(); scheduleCloudSync();
   });
@@ -480,7 +552,7 @@ function fail(msg) {
   S.streak = 0;
   // Última vida o no: el avance queda programado antes que todo lo demás.
   // En Contrarreloj no hay vidas: el fallo solo corta el combo.
-  scheduleAdvance(S.mode === "rush" ? 500 : 850, S.mode !== "rush" && S.lives <= 0);
+  scheduleAdvance(S.mode === "rush" ? 500 : S.mode === "hardcore" ? 900 : 850, S.mode !== "rush" && S.lives <= 0);
   safeCall(() => {
     $("card").classList.add("bad");
     const fb = $("feedback"); fb.className = "feedback no"; fb.textContent = msg;
@@ -520,7 +592,7 @@ function watchdog() {
       S.paused = false; document.body.classList.remove("paused");
       $("pauseBtn").textContent = "⏸️"; S.phaseAt = now;
       if (!S.locked && S.phase === "round")
-        startTimer(Math.max(0.3, (S.pauseLeft || S.duration) / 1000));
+        startTimer(Math.max(0.3, (S.pauseLeft || S.duration) / 1000), true);
       safeCall(hud); return;
     }
     if (!S.playing) {
@@ -558,7 +630,8 @@ function nextRound(retry = 0) {
   // Entre más nivel, más peso a los retos cerebrales y menos a los de puro botón.
   const pool = [];
   TYPES.forEach(t => pool.push(t));
-  const brainWeight = clamp(1 + Math.floor((S.level - 2) / 2), 1, 5);
+  const brainWeight = S.mode === "hardcore" ? 8 // cerebrales frecuentes desde el inicio
+    : clamp(1 + Math.floor((S.level - 2) / 2), 1, 5);
   BRAIN.forEach(([t, min]) => { if (S.level >= min) for (let i = 0; i < brainWeight; i++) pool.push(t); });
   let type = pick(pool), guard = 0;
   while (type === S.lastType && guard++ < 8) type = pick(pool);
@@ -1500,6 +1573,8 @@ function renderStart() {
     $("bestScore").innerHTML = `🔐 Elige tu cuenta<b>—</b><span style="font-size:.9rem">Tu progreso se guarda separado por usuario.</span>`;
     $("history").innerHTML = ""; $("records").innerHTML = "";
     $("profileStats").innerHTML = "";
+    $("rushBest").textContent = "⚡ 60 segundos, sin vidas: ¿cuántos puntos sacas?";
+    $("hardcoreBest").textContent = "💀 Una vida, retos difíciles y casi sin tiempo. Si pierdes, perdiste.";
     renderAuth(); renderLeaderboard(); return;
   }
   $("bestScore").innerHTML = S.best > 0
@@ -1512,6 +1587,8 @@ function renderStart() {
   $("records").innerHTML = recordsHtml();
   $("rushBest").textContent = S.rushBest > 0
     ? `⚡ Tu mejor contrarreloj: ${S.rushBest} pts` : "⚡ 60 segundos, sin vidas: ¿cuántos puntos sacas?";
+  $("hardcoreBest").textContent = S.hardcoreBest > 0
+    ? `💀 Tu mejor hardcore: ${S.hardcoreBest} pts` : "💀 Una vida, retos difíciles y casi sin tiempo. Si pierdes, perdiste.";
   const lp = store.get(pkey("lastPlayed"), null);
   const lpTxt = lp ? new Date(lp).toLocaleString("es-MX", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }) : "Todavía no juegas";
   $("profileStats").innerHTML =
@@ -1520,6 +1597,7 @@ function renderStart() {
     `<div><span>⬆️ Nivel máximo</span><b>Nv. ${S.bestLevel}</b></div>` +
     `<div><span>🎮 Partidas</span><b>${S.games}</b></div>` +
     `<div><span>🪙 Monedas</span><b>${S.coins}</b></div>` +
+    `<div><span>💀 Récord Hardcore</span><b>${S.hardcoreBest} pts</b></div>` +
     `<div><span>🕐 Última vez que jugaste</span><b>${lpTxt}</b></div>`;
   renderAuth();
   renderLeaderboard();
@@ -1532,10 +1610,13 @@ function startGame(mode = "normal") {
   if (access === "choose") { toast("👆 Primero inicia sesión o entra como invitado"); return; }
   cleanup(); cancelAnimationFrame(S.raf);
   clearTimeout(S.advanceTimer); S.transitionSeq++;
-  Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
-    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, lastType: "", locked: true,
-    mode: mode === "rush" ? "rush" : "normal", rushLeft: 60 });
-  S.bestAtStart = S.mode === "rush" ? S.rushBest : S.best;
+  const m = mode === "rush" ? "rush" : mode === "hardcore" ? "hardcore" : "normal";
+  Object.assign(S, { playing: true, paused: false, score: 0,
+    lives: m === "hardcore" ? 1 : 3, streak: 0,
+    bestStreakRun: 0, level: m === "hardcore" ? 6 : 1, xp: 0, round: 0, likes: 0,
+    lastType: "", locked: true, mode: m, rushLeft: 60 });
+  S.bestAtStart = S.mode === "rush" ? S.rushBest
+    : S.mode === "hardcore" ? S.hardcoreBest : S.best;
   clearInterval(S.rushTimer);
   if (S.mode === "rush") {
     // Cuenta atrás global de 60s; la pausa la congela igual que el reto.
@@ -1551,29 +1632,35 @@ function startGame(mode = "normal") {
       lastTick = now;
     }, 200);
   }
-  S.games++; progressSet("games", S.games); touchProgress();
+  S.games++; progressSet("games", S.games);
+  if (S.mode === "hardcore") { S.hardcoreGames++; progressSet("hardcoreGames", S.hardcoreGames); }
+  touchProgress();
   safeCall(() => syncLeaderboard({ render:false }));
   shownScore = 0; unlockAudio(); sfx.good();
   updatePresenceNow(); // playing=true en cuanto empieza la partida
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
-  safeCall(hud); toast(S.mode === "rush" ? "⚡ ¡60 segundos, sin vidas!" : "🔥 ¡Mantén la racha!");
+  safeCall(hud); toast(S.mode === "rush" ? "⚡ ¡60 segundos, sin vidas!"
+    : S.mode === "hardcore" ? "💀 Hardcore: una vida. Si pierdes, perdiste." : "🔥 ¡Mantén la racha!");
   nextRound();
 }
 function showGameOverOverlay() {
   const isRecord = S.score > S.bestAtStart && S.score > 0; // la marca ya sube en vivo
-  const rush = S.mode === "rush";
+  const rush = S.mode === "rush", hardcore = S.mode === "hardcore";
   $("overlayTitle").textContent = rush
     ? (isRecord ? "⚡ ¡Nuevo récord contrarreloj!" : "⚡ ¡Tiempo!")
-    : (isRecord ? "🏆 ¡Nuevo récord!" : "💀 Fin de la racha");
+    : hardcore
+      ? (isRecord ? "💀 ¡Nuevo récord Hardcore!" : "💀 Perdiste. Así es Hardcore.")
+      : (isRecord ? "🏆 ¡Nuevo récord!" : "💀 Fin de la racha");
   $("overlayText").innerHTML =
     `Hiciste <b>${S.score} puntos</b> · racha de 🔥${S.bestStreakRun} · nivel ${S.level} · ${S.round} retos.` +
     (isRecord ? "<br>¡Tu mejor marca hasta ahora!"
-      : `<br>Tu récord${rush ? " contrarreloj" : ""} es ${Math.max(rush ? S.rushBest : S.best, S.score)}. ¿Otra vez?`);
+      : `<br>Tu récord${rush ? " contrarreloj" : hardcore ? " Hardcore" : ""} es ${Math.max(rush ? S.rushBest : hardcore ? S.hardcoreBest : S.best, S.score)}. ¿Otra vez?`);
   safeCall(() => showPanel("home")); // «Otra vez» siempre a la vista
   $("startBtn").textContent = "🔁 Otra vez";
   $("startBtn").disabled = access === "choose";
   $("rushBtn").disabled = access === "choose";
+  $("hardcoreBtn").disabled = access === "choose";
   $("overlay").classList.remove("hidden");
 }
 function gameOver() {
@@ -1586,9 +1673,14 @@ function gameOver() {
   $("pauseBtn").textContent = "⏸️";
   cleanup(); cancelAnimationFrame(S.raf);
   if (S.mode === "rush") S.rushBest = Math.max(S.rushBest, S.score);
+  else if (S.mode === "hardcore") {
+    S.hardcoreBest = Math.max(S.hardcoreBest, S.score);
+    S.hardcoreBestStreak = Math.max(S.hardcoreBestStreak, S.bestStreakRun);
+    queueHardcoreSync("game-over"); // su top aparte, con reintentos
+  }
   else S.best = Math.max(S.best, S.score);
   S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
-  S.bestLevel = Math.max(S.bestLevel, S.level);
+  if (S.mode !== "hardcore") S.bestLevel = Math.max(S.bestLevel, S.level);
   // Overlay PRIMERO: guardar/renderizar/sincronizar jamás debe impedir
   // que aparezca el fin de partida con su botón «Otra vez».
   showGameOverOverlay();
@@ -1601,6 +1693,7 @@ function gameOver() {
   safeCall(hud);
 }
 function spend(cost, fn, msg) {
+  if (S.mode === "hardcore") { toast("💀 Sin ventajas en Hardcore"); return; }
   if (S.level < 5) { toast("🔒 Ventajas desde el nivel 5"); return; }
   if (!S.playing || S.locked || S.paused) return;
   if (S.coins < cost) { toast(`🪙 Te faltan monedas (${cost})`); sfx.bad(); return; }
@@ -1613,6 +1706,7 @@ $("skipBtn").addEventListener("click", () => {
   spend(15, () => { S.locked = true; setPhase("transition"); cancelAnimationFrame(S.raf); cleanup(); scheduleAdvance(250, false); safeCall(hud); }, "⏭️ Saltado, sin perder vida");
 });
 $("likeBtn").addEventListener("click", () => {
+  if (S.mode === "hardcore") { toast("💀 Sin ventajas en Hardcore"); return; }
   if (S.level < 5) { toast("🔒 Ventajas desde el nivel 5"); return; }
   if (!S.playing || S.paused) return;
   S.likes++; sfx.tap(); burst("❤️");
@@ -1641,13 +1735,14 @@ function setPaused(paused) {
   $("pauseOverlay").classList.toggle("hidden", !S.paused);
   document.body.classList.toggle("paused", S.paused);
   if (S.paused) { S.pauseLeft = Math.max(0, S.deadline - performance.now()); cancelAnimationFrame(S.raf); }
-  else if (!S.locked) startTimer(Math.max(0.3, (S.pauseLeft || S.duration) / 1000));
+  else if (!S.locked) startTimer(Math.max(0.3, (S.pauseLeft || S.duration) / 1000), true);
   hud();
 }
 $("pauseBtn").addEventListener("click", () => setPaused(!S.paused));
 $("resumeBtn").addEventListener("click", () => setPaused(false));
 $("startBtn").addEventListener("click", () => startGame(S.mode));
 $("rushBtn").addEventListener("click", () => startGame("rush"));
+$("hardcoreBtn").addEventListener("click", () => startGame("hardcore"));
 document.addEventListener("keydown", (e) => {
   if (isTyping(e)) return; // escribir tu nombre no debe arrancar el juego ni pausar
   if (!S.playing && access !== "choose" && (e.code === "Space" || e.code === "Enter") &&
@@ -1684,6 +1779,7 @@ function renderAuth() {
   $("authGuest").classList.toggle("hidden", access !== "guest");
   $("startBtn").disabled = access === "choose";
   $("rushBtn").disabled = access === "choose";
+  $("hardcoreBtn").disabled = access === "choose";
   $("startBtn").textContent = access === "choose" ? "Elige cómo entrar 👆"
     : ($("startBtn").textContent.includes("Otra vez") ? "🔁 Otra vez" : "▶ Jugar");
   const photoUrl = access === "choose" ? "" : profilePhotoUrl();
@@ -1726,6 +1822,8 @@ function setAccess(next, nextProfile = null, saveOutgoing = true) {
   clearTimeout(cloudSyncTimer); clearTimeout(syncRetryTimer);
   syncNotice = ""; syncRetryCount = 0;
   accountEpoch++; // cargas/sincronizaciones en curso de la cuenta anterior se descartan
+  boardCaches.general = null; boardCaches.hardcore = null; leaderboardCache = null;
+  closePlayerCard({ save: false });
   access = next; profile = nextProfile;
   if (next !== "google") googleNeedsReconnect = false;
   if (next === "choose") forceProfileOnChoose = true;
@@ -1757,6 +1855,8 @@ function enterGuest(name) {
   const mayInherit = outgoingAccess === "guest" && !outgoingGuestName && !!clean;
   clearTimeout(cloudSyncTimer); clearTimeout(syncRetryTimer);
   syncNotice = ""; syncRetryCount = 0; accountEpoch++;
+  boardCaches.general = null; boardCaches.hardcore = null; leaderboardCache = null;
+  closePlayerCard({ save: false });
   guestName = clean; store.set("guestName", guestName);
   access = "guest"; profile = null; googleNeedsReconnect = false;
   store.set("access", "guest"); store.remove("profile");
@@ -2543,6 +2643,13 @@ async function startPresenceLive() {
 }
 
 let leaderboardCache = null, leaderboardToken = 0;
+// Dos tablas en el Top: 🌎 General (leaderboard) y 💀 Hardcore
+// (hardcore). leaderboardCache siempre apunta a la visible; cada una
+// guarda su última copia buena para cambiar de pestaña sin parpadeo.
+let topBoard = "general"; // "general" | "hardcore"
+const boardCaches = { general: null, hardcore: null };
+let hardcoreLiveRows = null, hardcoreLiveUnsub = null;
+let hardcoreLiveFailed = false, hardcoreLiveStarting = false;
 // Últimas filas conocidas de cada fuente del Top: leaderboard (pública) y
 // users con progress.best>0 (solo legible por el admin; para los demás
 // jugadores las reglas lo niegan y el Top degrada a leaderboard).
@@ -2578,9 +2685,10 @@ const syncNoticeHtml = () => {
     return `<p class="empty sync-note" role="status">⚠️ ${esc(syncNotice)}</p>`;
   // La cola pendiente solo se anuncia si de verdad sigue pendiente tras
   // varios reintentos: un fallo pasajero no alarma a nadie.
-  const pending = pendingLeaderboardForCurrent();
+  const pending = topBoard === "hardcore"
+    ? pendingHardcoreForCurrent() : pendingLeaderboardForCurrent();
   return pending && (Number(pending.attempts) || 0) >= 3
-    ? `<p class="empty sync-note" role="status">⏳ Tu marca quedó guardada en este dispositivo y se está subiendo al Top; si falla, se reintentará automáticamente.</p>`
+    ? `<p class="empty sync-note" role="status">⏳ Tu marca${topBoard === "hardcore" ? " Hardcore" : ""} quedó guardada en este dispositivo y se está subiendo al Top; si falla, se reintentará automáticamente.</p>`
     : "";
 };
 function scheduleSyncRetry(epoch) {
@@ -2600,7 +2708,8 @@ function setSyncError(message, epoch, retry = true, force = false) {
   // El reintento siempre se programa; el aviso visible solo aparece si la
   // marca sigue pendiente tras varios intentos (o si hace falta una acción
   // del usuario, p. ej. reconectar Google: force).
-  const attempts = Number(pendingLeaderboardForCurrent()?.attempts) || 0;
+  const attempts = Math.max(Number(pendingLeaderboardForCurrent()?.attempts) || 0,
+    Number(pendingHardcoreForCurrent()?.attempts) || 0);
   if (force || attempts >= 3) syncNotice = message;
   if (retry) scheduleSyncRetry(epoch);
   // Aviso discreto y visible en el Top, no fallo silencioso.
@@ -2726,7 +2835,7 @@ function topRowHtml(r, i, rankLabel = null) {
   const key = playerKeyOf(r);
   const banner = safeImgSrc(r.banner);
   const paletteOpen = openPlayerPaletteFor === key;
-  const placed = placedReactionsHtml(r.reactions);
+  const placed = topBoard === "hardcore" ? "" : placedReactionsHtml(r.reactions);
   const name = esc(r.name || "Jugador") + (isOwnRow(r) ? " (tú)" : "");
   return `<li class="top-row${isOwnRow(r) ? " me" : ""}${key === selectedPlayerKey ? " selected" : ""}${banner ? " has-banner" : ""}" data-i="${i}" data-key="${esc(key)}" role="button" tabindex="0" aria-expanded="${key === selectedPlayerKey}" title="Ver perfil de ${name}">` +
     (banner ? `<span class="top-banner-bg" aria-hidden="true"><img src="${esc(banner)}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(r.bannerMeta)}></span>` : "") +
@@ -2735,9 +2844,10 @@ function topRowHtml(r, i, rankLabel = null) {
     `<span class="top-name"><span class="top-name-text">${name}</span>${presenceBadgeHtml(r)}</span>` +
     (placed ? `<span class="top-reactions">${placed}</span>` : "") +
     `<b>${Number(r.best) || 0} pts</b>` +
-    `<button type="button" class="top-react-btn" data-player-palette="${esc(key)}" aria-expanded="${paletteOpen}" aria-label="Reaccionar a ${name}" title="Reaccionar">${paletteOpen ? "✕" : "😊"}</button>` +
+    (topBoard === "hardcore" ? "" :
+      `<button type="button" class="top-react-btn" data-player-palette="${esc(key)}" aria-expanded="${paletteOpen}" aria-label="Reaccionar a ${name}" title="Reaccionar">${paletteOpen ? "✕" : "😊"}</button>`) +
     `</div>` +
-    (paletteOpen ? playerPaletteHtml(r) : "") +
+    (paletteOpen && topBoard !== "hardcore" ? playerPaletteHtml(r) : "") +
     `</li>`;
 }
 // Pinta la tabla desde la caché (sin volver a pedirla): lo usa la carga
@@ -2750,7 +2860,9 @@ function paintLeaderboardRows() {
         const rank = r._rank || i + 1; // tu fila conserva su lugar real
         return topRowHtml(r, i, ["🥇","🥈","🥉"][rank - 1] || rank + ".");
       }).join("") + `</ol>`
-    : `<p class="empty">Aún no hay marcas en la tabla. ¡Sé el primero!</p>`);
+    : `<p class="empty">${topBoard === "hardcore"
+        ? "💀 Aún no hay marcas Hardcore. ¡Sé el primero en sobrevivir!"
+        : "Aún no hay marcas en la tabla. ¡Sé el primero!"}</p>`);
   bindTopRows(box);
   if (selectedPlayerKey) {
     const current = leaderboardCache.find(r => playerKeyOf(r) === selectedPlayerKey);
@@ -2759,7 +2871,7 @@ function paintLeaderboardRows() {
   }
 }
 async function togglePlayerReaction(key, emoji) {
-  if (!PLAYER_REACTIONS.includes(emoji)) return;
+  if (topBoard === "hardcore" || !PLAYER_REACTIONS.includes(emoji)) return;
   const row = (leaderboardCache || []).find(r => playerKeyOf(r) === key);
   if (!row) return;
   if (!row.uid || row.hasLeaderboard === false) {
@@ -2938,6 +3050,16 @@ const localTopRow = () => access !== "choose"
       best:S.best, streak:S.bestStreak, level:S.bestLevel, games:S.games, coins:S.coins,
       lastPlayed:store.get(pkey("lastPlayed"), null),
       updatedAt:store.get(pkey("updatedAt"), 0) || null } : null;
+const localHardcoreRow = () => access !== "choose"
+  ? { uid: storedCloudUid(), isMe:true, hasLeaderboard:true, name: displayName(),
+      photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
+      banner: customBanner, bannerMeta: customBannerMeta,
+      guestName: access === "guest" ? guestName : "",
+      accountType: access === "google" ? "google" : "guest",
+      best:S.hardcoreBest, streak:S.hardcoreBestStreak, level:S.bestLevel,
+      games:S.hardcoreGames, coins:S.coins,
+      lastPlayed:store.get(pkey("lastPlayed"), null),
+      updatedAt:store.get(pkey("updatedAt"), 0) || null } : null;
 const normIdentity = (v) => String(v || "")
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
   .trim().toLowerCase().replace(/\s+/g, " ");
@@ -2950,8 +3072,8 @@ const normIdentity = (v) => String(v || "")
 // p. ej. dmtavis 23805 y 14061: queda la marca mayor y reacciones
 // unidas). Tocayos con foto distinta NO se fusionan: son personas
 // distintas, y sin foto en alguna fila tampoco (no hay cómo saberlo).
-function applyLeaderboardRows(fetched, { paint = true } = {}) {
-  const localRow = localTopRow();
+function applyLeaderboardRows(fetched, { paint = true, board = "general" } = {}) {
+  const localRow = board === "hardcore" ? localHardcoreRow() : localTopRow();
   let rows = (fetched || [])
     // En el Top aparecen todos los que ya sumaron puntos, tengan fila
     // leaderboard o solo progreso en users. Las filas en 0 (p. ej. marca
@@ -3030,7 +3152,14 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
         updatedAt: cloudFresher ? cloud.updatedAt : localRow.updatedAt,
         coins: S.coins });
       rows[ownIdx].isMe = true;
-      if (rows[ownIdx].best > S.best) { // la nube traía una marca mayor: se adopta
+      if (board === "hardcore") {
+        if (rows[ownIdx].best > S.hardcoreBest) {
+          S.hardcoreBest = rows[ownIdx].best;
+          S.hardcoreBestStreak = Math.max(S.hardcoreBestStreak, rows[ownIdx].streak || 0);
+          S.hardcoreGames = Math.max(S.hardcoreGames, rows[ownIdx].games || 0);
+          saveProgress(false);
+        }
+      } else if (rows[ownIdx].best > S.best) { // la nube traía una marca mayor: se adopta
         S.best = rows[ownIdx].best; S.bestStreak = rows[ownIdx].streak;
         S.bestLevel = rows[ownIdx].level; S.games = rows[ownIdx].games; saveProgress(false);
       }
@@ -3044,11 +3173,13 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
     topTs(b.lastPlayed) - topTs(a.lastPlayed) ||
     String(a.name||"").localeCompare(String(b.name||"")));
   rows.forEach((r, i) => { r._rank = i + 1; });
-  leaderboardCache = rows.slice(0, 100);
+  const cache = rows.slice(0, 100);
   // Tu fila aparece siempre, aunque quede fuera de los primeros 100.
   const ownRow = rows.find((r) => r.isMe);
-  if (ownRow && !leaderboardCache.includes(ownRow)) leaderboardCache.push(ownRow);
-  if (paint) {
+  if (ownRow && !cache.includes(ownRow)) cache.push(ownRow);
+  boardCaches[board] = cache;
+  if (board === topBoard) leaderboardCache = cache;
+  if (paint && board === topBoard) {
     // Si estás escribiendo un comentario en una tarjeta abierta, no se
     // repinta encima: la caché ya quedó actualizada y se pinta al salir.
     const typing = document.activeElement &&
@@ -3056,7 +3187,7 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
       document.activeElement.closest("#playerCard input, #playerCard textarea");
     if (!typing) paintLeaderboardRows();
   }
-  return leaderboardCache;
+  return cache;
 }
 // Top en vivo: en cuanto cualquier jugador suma puntos (fila leaderboard
 // o progreso en users, visible para el admin), la tabla abierta se
@@ -3065,7 +3196,13 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
 let topLiveLbUnsub = null, topLiveUsUnsub = null, leaderboardLiveStarting = false;
 function applyTopLive() {
   applyLeaderboardRows([...(topLiveLbRows || []), ...(topLiveUsRows || [])], {
-    paint: !$("panel-top").classList.contains("hidden") });
+    board: "general",
+    paint: topBoard === "general" && !$("panel-top").classList.contains("hidden") });
+}
+function applyHardcoreLive() {
+  applyLeaderboardRows(hardcoreLiveRows || [], {
+    board: "hardcore",
+    paint: topBoard === "hardcore" && !$("panel-top").classList.contains("hidden") });
 }
 function stopTopFallback() {
   clearInterval(topFallbackTimer);
@@ -3075,6 +3212,12 @@ function ensureTopFallback() {
   if (topFallbackTimer) return;
   topFallbackTimer = setInterval(() => {
     if ($("panel-top").classList.contains("hidden")) { stopTopFallback(); return; }
+    if (topBoard === "hardcore") {
+      if (!hardcoreLiveFailed && hardcoreLiveUnsub) return;
+      startHardcoreLive();
+      renderLeaderboard({ forceFresh: true });
+      return;
+    }
     if (!topLiveFailed && topLiveLbUnsub) return; // el snapshot manda
     startLeaderboardLive(); // reintenta la escucha en vivo
     renderLeaderboard({ forceFresh: true }); // y recarga sin caché
@@ -3133,14 +3276,150 @@ async function startLeaderboardLive() {
     leaderboardLiveStarting = false;
   }
 }
+/* ---------- Top Hardcore: colección hardcore/{uid} ----------
+   Tabla aparte, pública y en vivo como la general. Filas minimalistas
+   (banner, punto activo, puntos; sin reacciones). Tu fila siempre
+   aparece, aunque aún tengas 0. Si las reglas de hardcore aún no están
+   publicadas, degrada a tu marca local y se reintenta. */
+function hardcoreTopQuery(fb) {
+  const col = fb.fsMod.collection(fb.db, "hardcore");
+  return typeof fb.fsMod.orderBy === "function"
+    ? fb.fsMod.query(col, fb.fsMod.orderBy("best", "desc"), fb.fsMod.limit(100))
+    : fb.fsMod.query(col, fb.fsMod.limit(100));
+}
+async function fetchHardcoreSdk(forceFresh = false) {
+  const fb = await firebaseReady();
+  if (!fb) throw new Error("Firebase no disponible");
+  const q = hardcoreTopQuery(fb);
+  const snap = (forceFresh && typeof fb.fsMod.getDocsFromServer === "function")
+    ? await fb.fsMod.getDocsFromServer(q)
+    : await fb.fsMod.getDocs(q);
+  return snap.docs.map((d) => ({ ...d.data(), uid:d.id, hasLeaderboard:true }));
+}
+async function fetchHardcoreRest() {
+  const projectId = window.RACHA_FIREBASE_CONFIG?.projectId || "racha-infinita";
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+    `/databases/(default)/documents/hardcore?pageSize=100&orderBy=best%20desc`;
+  const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`REST hardcore ${res.status}`);
+  const data = await res.json();
+  return (data.documents || []).map((doc) => {
+    const row = { uid: decodeURIComponent(String(doc.name || "").split("/").pop() || ""),
+      hasLeaderboard: true };
+    for (const [k, v] of Object.entries(doc.fields || {})) row[k] = restValue(v);
+    return row;
+  });
+}
+async function fetchHardcoreRows(forceFresh = false) {
+  const attempt = async () => {
+    let rows;
+    try { rows = await fetchHardcoreSdk(forceFresh); }
+    catch (err) {
+      console.warn("[Racha] hardcore SDK, probando REST", err);
+      rows = await fetchHardcoreRest();
+    }
+    hardcoreLiveRows = rows;
+    return rows;
+  };
+  try { return await attempt(); }
+  catch (err) {
+    console.warn("[Racha] Top Hardcore falló, reintentando una vez", err);
+    await new Promise((r) => setTimeout(r, 1200));
+    return attempt();
+  }
+}
+async function startHardcoreLive() {
+  if (hardcoreLiveStarting || hardcoreLiveUnsub || !window.RACHA_FIREBASE_CONFIG) return;
+  hardcoreLiveStarting = true;
+  try {
+    const fb = await firebaseReady();
+    if (!fb || typeof fb.fsMod.onSnapshot !== "function") {
+      hardcoreLiveFailed = true; ensureTopFallback(); return;
+    }
+    hardcoreLiveUnsub = fb.fsMod.onSnapshot(hardcoreTopQuery(fb), (snap) => {
+      leaderboardToken++;
+      hardcoreLiveRows = snap.docs.map((d) => {
+        let data; try { data = d.data({ serverTimestamps: "estimate" }); }
+        catch { data = d.data(); }
+        return { ...data, uid: d.id, hasLeaderboard: true };
+      });
+      hardcoreLiveFailed = false;
+      applyHardcoreLive();
+    }, (err) => {
+      console.warn("[Racha] hardcore onSnapshot (¿reglas de hardcore publicadas?)", err);
+      hardcoreLiveUnsub = null; hardcoreLiveFailed = true; ensureTopFallback();
+    });
+  } catch (err) {
+    console.warn("[Racha] startHardcoreLive", err);
+    hardcoreLiveFailed = true; ensureTopFallback();
+  } finally { hardcoreLiveStarting = false; }
+}
+async function renderHardcoreBoard({ forceFresh = false } = {}) {
+  const token = ++leaderboardToken;
+  const box = $("leaderboard");
+  const localRow = localHardcoreRow();
+  const localHtml = localRow
+    ? `<ol class="top-list">${topRowHtml(localRow, 0, "💀")}</ol>` : "";
+  if (!window.RACHA_FIREBASE_CONFIG) {
+    boardCaches.hardcore = localRow ? [localRow] : [];
+    leaderboardCache = boardCaches.hardcore;
+    box.innerHTML = `${syncNoticeHtml()}${localHtml}
+      <p class="empty">La tabla Hardcore se activa al conectar Firebase. Tu marca vive en este navegador.</p>`;
+    bindTopRows(box);
+    return true;
+  }
+  startHardcoreLive();
+  startPresenceLive();
+  ensureTopFallback();
+  if (!boardCaches.hardcore) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla Hardcore…</p>`;
+  try {
+    const fetched = await fetchHardcoreRows(forceFresh);
+    if (token !== leaderboardToken) return true;
+    applyLeaderboardRows(fetched, { board: "hardcore" });
+    return true;
+  } catch (err) {
+    console.warn("[Racha] renderHardcoreBoard", err);
+    if (token !== leaderboardToken) return false;
+    if (boardCaches.hardcore && boardCaches.hardcore.length) {
+      leaderboardCache = boardCaches.hardcore;
+      paintLeaderboardRows();
+      return false;
+    }
+    boardCaches.hardcore = localRow ? [localRow] : [];
+    leaderboardCache = boardCaches.hardcore;
+    box.innerHTML = `${syncNoticeHtml()}${localHtml}
+      <p class="empty">💀 Aún no se pudo cargar la tabla Hardcore. Tu marca local sigue guardada y se reintentará.</p>`;
+    bindTopRows(box);
+    return false;
+  }
+}
+function setTopBoard(board) {
+  if (board !== "general" && board !== "hardcore") return;
+  if (board === topBoard) { renderLeaderboard(); return; }
+  topBoard = board;
+  openPlayerPaletteFor = null;
+  closePlayerCard({ save: false });
+  leaderboardCache = boardCaches[board];
+  document.querySelectorAll("[data-top-board]").forEach((b) => {
+    const active = b.dataset.topBoard === board;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  if (access !== "choose") {
+    flushPendingComments({ quiet: true });
+    syncLeaderboard({ reason: "open-top" }).then(() => renderLeaderboard());
+  } else renderLeaderboard();
+}
 async function renderLeaderboard({ forceFresh = false } = {}) {
+  if (topBoard === "hardcore") return renderHardcoreBoard({ forceFresh });
   const token = ++leaderboardToken;
   const box = $("leaderboard");
   const localRow = localTopRow();
   const localHtml = localRow
     ? `<ol class="top-list">${topRowHtml(localRow, 0, "🏆")}</ol>` : "";
   if (!window.RACHA_FIREBASE_CONFIG) {
-    leaderboardCache = localRow ? [localRow] : [];
+    boardCaches.general = localRow ? [localRow] : [];
+    leaderboardCache = boardCaches.general;
     box.innerHTML = `${syncNoticeHtml()}${localHtml}
       <p class="empty">La tabla global se activa al conectar Firebase. Por ahora tu récord vive en este navegador.</p>`;
     bindTopRows(box);
@@ -3149,7 +3428,7 @@ async function renderLeaderboard({ forceFresh = false } = {}) {
   startLeaderboardLive();
   startPresenceLive(); // punto verde «activo/jugando» en cada fila
   ensureTopFallback(); // respaldo cada 15 s si el snapshot falla
-  if (!leaderboardCache) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
+  if (!boardCaches.general) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
     const fetched = await fetchTopRows(forceFresh);
     if (token !== leaderboardToken) return true; // una carga más nueva ya ganó
@@ -3158,11 +3437,13 @@ async function renderLeaderboard({ forceFresh = false } = {}) {
   } catch (err) {
     console.warn("[Racha] renderLeaderboard", err);
     if (token !== leaderboardToken) return false;
-    if (leaderboardCache && leaderboardCache.length) {
+    if (boardCaches.general && boardCaches.general.length) {
+      leaderboardCache = boardCaches.general;
       paintLeaderboardRows(); // se conserva la última tabla buena
       return false;
     }
-    leaderboardCache = localRow ? [localRow] : [];
+    boardCaches.general = localRow ? [localRow] : [];
+    leaderboardCache = boardCaches.general;
     box.innerHTML = `${syncNoticeHtml()}${localHtml}
       <p class="empty">No se pudo cargar la tabla global. Tu progreso local sigue guardado.</p>`;
     bindTopRows(box);
@@ -3211,9 +3492,12 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
   }
   selectedPlayerKey = key;
   const own = isOwnRow(r);
+  const hardcore = topBoard === "hardcore";
   const data = own ? { ...r, name: displayName(), photo: profilePhotoUrl(), photoMeta: customPhotoMeta,
-    banner: customBanner, bannerMeta: customBannerMeta, best:S.best, streak:S.bestStreak,
-    level:S.bestLevel, games:S.games, coins:S.coins,
+    banner: customBanner, bannerMeta: customBannerMeta,
+    best: hardcore ? S.hardcoreBest : S.best,
+    streak: hardcore ? S.hardcoreBestStreak : S.bestStreak,
+    level:S.bestLevel, games: hardcore ? S.hardcoreGames : S.games, coins:S.coins,
     lastPlayed:store.get(pkey("lastPlayed"), null) } : r;
   const card = $("playerCard");
   const sheet = document.querySelector(".sheet");
@@ -3227,20 +3511,20 @@ function showPlayer(r, { toggle = true, keepScroll = false } = {}) {
     bannerHtml(data.banner, data.bannerMeta) +
     `<div class="player-head">${avatarHtml(data.photo, data.photoMeta)}<strong>${esc(data.name || "Jugador")}${own ? " (tú)" : ""}</strong></div>` +
     `<div class="profile-stats">` +
-    `<div><span>🏆 Récord</span><b>${Number(data.best) || 0} pts</b></div>` +
+    `<div><span>${hardcore ? "💀 Récord Hardcore" : "🏆 Récord"}</span><b>${Number(data.best) || 0} pts</b></div>` +
     `<div><span>🔥 Mejor racha</span><b>${Number(data.streak) || 0}</b></div>` +
     `<div><span>⬆️ Nivel máximo</span><b>Nv. ${Number(data.level) || 1}</b></div>` +
     (data.games != null ? `<div><span>🎮 Partidas</span><b>${Number(data.games) || 0}</b></div>` : "") +
     (data.coins != null ? `<div><span>🪙 Monedas</span><b>${Number(data.coins) || 0}</b></div>` : "") +
     `<div><span>🕐 Última vez que jugó</span><b>${last}</b></div></div>` +
-    `<div class="player-reactions"><h4>Reacciones</h4>` +
+    (hardcore ? "" : `<div class="player-reactions"><h4>Reacciones</h4>` +
     `<div class="reaction-row">` +
       (placedReactionsHtml(data.reactions) ||
         `<span class="player-reactions-empty">Aún sin reacciones. ¡Sé el primero!</span>`) +
       `<button type="button" class="reaction-add" data-card-palette="${esc(key)}" aria-expanded="${openPlayerPaletteFor === key}">${openPlayerPaletteFor === key ? "✕ Cerrar" : "😊 Reaccionar"}</button>` +
     `</div>` +
     (openPlayerPaletteFor === key ? playerPaletteHtml(data) : "") +
-    `</div>` +
+    `</div>`) +
     playerCommentsHtml(data);
   card.classList.remove("hidden");
   card.querySelector(".player-close").addEventListener("click", () => closePlayerCard());
@@ -3332,6 +3616,7 @@ let syncChain = Promise.resolve(), syncPromise = null, syncKey = "", syncPending
 function syncLeaderboard(options = {}) {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
   queueLeaderboardSync(options.reason || "sync");
+  queueHardcoreSync(options.reason || "sync");
   const key = accountEpoch + ":" + accountId();
   if (syncPromise && syncKey === key) { syncPending = options; return syncPromise; }
   const run = () => syncLeaderboardNow(options);
@@ -3433,6 +3718,7 @@ async function syncLeaderboardNow(options = {}) {
       // el Top; al reconectar/recargar/volver online se reintenta sola.
       console.warn("[Racha] syncLeaderboard: sin sesión Firebase para", access);
       markPendingLeaderboardAttempt({ code: "auth/no-session" });
+      markPendingHardcoreAttempt({ code: "auth/no-session" });
       if (access === "google") { googleNeedsReconnect = true; renderAuth(); }
       setSyncError(access === "google"
         ? "Tu marca quedó guardada en este dispositivo: en Perfil toca «Reconectar Google» y se subirá al Top automáticamente."
@@ -3441,12 +3727,21 @@ async function syncLeaderboardNow(options = {}) {
     }
     const { fb, user } = session;
     const lbRef = fb.fsMod.doc(fb.db, "leaderboard", user.uid);
+    const hcRef = fb.fsMod.doc(fb.db, "hardcore", user.uid);
     const userRef = fb.fsMod.doc(fb.db, "users", user.uid);
-    const [prevLb, prevUser] = await Promise.all([
-      fb.fsMod.getDoc(lbRef), fb.fsMod.getDoc(userRef)]);
+    const [prevLb, prevUser, prevHc] = await Promise.all([
+      fb.fsMod.getDoc(lbRef), fb.fsMod.getDoc(userRef),
+      // Si las reglas de hardcore aún no están, no tumba la sync general.
+      fb.fsMod.getDoc(hcRef).catch((err) => {
+        console.warn("[Racha] leer hardcore (¿reglas publicadas?)", err?.code || err);
+        return null;
+      })]);
     if (epoch !== accountEpoch) return false; // cambió la cuenta: no escribir con datos ajenos
     const lbData = prevLb.exists() ? prevLb.data() : null;
     const userData = prevUser.exists() ? prevUser.data() : null;
+    const hcData = prevHc && prevHc.exists() ? prevHc.data() : null;
+    const sameHc = !hcData || access === "google" ||
+      String(hcData.guestName ?? "").toLowerCase() === guestName.toLowerCase();
     const sameLb = !lbData || access === "google" ||
       String(lbData.guestName ?? "").toLowerCase() === guestName.toLowerCase();
     const myEmailHash = access === "google"
@@ -3481,6 +3776,14 @@ async function syncLeaderboardNow(options = {}) {
     const games = Math.max(S.games, Number(pending?.games) || 0,
       sameLb ? Number(lbData?.games) || 0 : 0);
     S.best = best; S.bestStreak = streak; S.bestLevel = level; S.games = games;
+    const pendingHc = pendingHardcoreForCurrent();
+    S.hardcoreBest = Math.max(S.hardcoreBest, Number(pendingHc?.best) || 0,
+      sameHc ? Number(hcData?.best) || 0 : 0,
+      sameUser ? Number(userData?.progress?.hardcoreBest) || 0 : 0);
+    S.hardcoreBestStreak = Math.max(S.hardcoreBestStreak,
+      Number(pendingHc?.streak) || 0, sameHc ? Number(hcData?.streak) || 0 : 0);
+    S.hardcoreGames = Math.max(S.hardcoreGames, Number(pendingHc?.games) || 0,
+      sameHc ? Number(hcData?.games) || 0 : 0);
     progressSet("updatedAt", Date.now());
     saveProgress(false);
     const snapshot = progressSnapshot();
@@ -3540,6 +3843,36 @@ async function syncLeaderboardNow(options = {}) {
     } else {
       clearPendingLeaderboard(); // sin puntos aún no hay fila pública que subir
     }
+    let hcError = null;
+    if (S.hardcoreBest > 0) {
+      // Fila del Top Hardcore, mismo payload cerrado que la general
+      // (sin reactions: en Hardcore no se reacciona). Escritura por
+      // etapas igual: la marca nunca queda bloqueada por la foto.
+      const hcPayload = {
+        name, displayName: clip(customName, 24),
+        guestName: access === "guest" ? clip(guestName, 24) : "",
+        accountType, photo, banner,
+        best: intIn(S.hardcoreBest, 0, 1000000),
+        streak: intIn(S.hardcoreBestStreak, 0, 100000),
+        level: intIn(level, 1, 10000),
+        games: intIn(S.hardcoreGames, 0, 1000000),
+        coins: intIn(S.coins, 0, 10000000),
+        updatedAt: Date.now()
+      };
+      const hcPhotoMeta = photo ? cleanPhotoMeta(customPhotoMeta) : null;
+      const hcBannerMeta = banner ? cleanPhotoMeta(customBannerMeta) : null;
+      if (hcPhotoMeta) hcPayload.photoMeta = hcPhotoMeta;
+      if (hcBannerMeta) hcPayload.bannerMeta = hcBannerMeta;
+      const hcWritten = await writeLeaderboardRow(fb, hcRef, hcPayload, !!hcData);
+      if (hcWritten.ok) clearPendingHardcore();
+      else {
+        hcError = hcWritten.error;
+        markPendingHardcoreAttempt(hcWritten.error);
+        console.warn("[Racha] sync hardcore", hcWritten.error);
+      }
+    } else {
+      clearPendingHardcore();
+    }
     if (epoch !== accountEpoch) return false;
     // Progreso completo en la nube por usuario (Google o invitado con
     // nombre), desde que se crea la cuenta y aunque aún no juegue ni
@@ -3574,8 +3907,10 @@ async function syncLeaderboardNow(options = {}) {
     }
     if (epoch !== accountEpoch) return false;
     rememberCloudUid(user.uid);
-    if (lbError) {
-      setSyncError("No se pudo subir tu marca todavía: quedó guardada en este dispositivo y se reintentará automáticamente.", epoch);
+    if (lbError || hcError) {
+      setSyncError(hcError && !lbError
+        ? "No se pudo subir tu marca Hardcore todavía: quedó guardada en este dispositivo y se reintentará automáticamente."
+        : "No se pudo subir tu marca todavía: quedó guardada en este dispositivo y se reintentará automáticamente.", epoch);
       return false;
     }
     clearSyncError(); // la subida funcionó: el aviso se quita
@@ -3586,6 +3921,7 @@ async function syncLeaderboardNow(options = {}) {
     console.warn("[Racha] syncLeaderboard", err);
     if (epoch === accountEpoch) {
       markPendingLeaderboardAttempt(err);
+      markPendingHardcoreAttempt(err);
       setSyncError("No se pudo subir tu marca todavía: quedó guardada en este dispositivo y se reintentará automáticamente.", epoch);
     }
     return false; /* sin red o sin permisos: el juego sigue, pero se avisa y reintenta */
@@ -4448,6 +4784,9 @@ $("adminRefresh").addEventListener("click", () => renderAdmin(true));
 
 /* ---------- Manual de juegos ---------- */
 const MANUAL_GENERAL = [
+  { icon:"💀", name:"Hardcore", how:"Modo en Inicio: UNA sola vida. Si pierdes, perdiste: fin de partida al primer error o tiempo agotado. Empiezas directo en nivel 6, con retos difíciles y cerebrales frecuentes desde el inicio, tiempo base súper corto (3.5s bajando hasta 1.8s) y SIN ventajas (nada de Apoyo, +3s ni Saltar).",
+    win:"Cada acierto paga el doble de puntos, con combo x1 a x5. Tu mejor marca va a su propio 💀 Top Hardcore: en 🌎 Top global cambia con el selector «🌎 General | 💀 Hardcore». Tu fila aparece siempre y la marca se sube con reintentos si falla la conexión, igual que la general.",
+    controls:"Botón «💀 Hardcore» en Inicio. Móvil y PC igual que el modo normal; la pausa congela el reto. Al terminar, «🔁 Otra vez» repite Hardcore." },
   { icon:"⚡", name:"Contrarreloj 60s", how:"Modo nuevo en Inicio: 60 segundos de retos seguidos, sin vidas. Fallar solo corta tu combo; el reloj global manda y se ve arriba ⏱️.",
     win:"Sumas puntos por acierto con combo (x1 a x5). Al acabarse el tiempo ves tu resultado y tu mejor marca contrarreloj queda guardada en tu cuenta, separada del récord normal.",
     controls:"Botón «⚡ Contrarreloj 60s» en Inicio. Móvil y PC igual que el modo normal; la pausa congela también la cuenta atrás." },
@@ -4461,7 +4800,7 @@ const MANUAL_GENERAL = [
     win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu cuenta se registra en la nube en cuanto entras (aunque aún no juegues) y tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
-    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos; si ese jugador está activo ahora verás solo un punto verde chico junto a su nombre (pulsante si está jugando) y las reacciones van en chips mini de emoji y foto, con los nombres al tocarlos. Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
+    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global (selector «🌎 General | 💀 Hardcore» para ver cada tabla) y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos; si ese jugador está activo ahora verás solo un punto verde chico junto a su nombre (pulsante si está jugando) y las reacciones van en chips mini de emoji y foto, con los nombres al tocarlos. Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso. Con 😊 reaccionas a cualquier jugador del top (una reacción por usuario, la tuya en dorado; toca la misma otra vez para quitarla)." },
   { icon:"💬", name:"Comentarios y reacciones", how:"Cada jugador tiene sus comentarios dentro de su perfil en el 🌎 Top global (toca su fila; en PC también con clic derecho): se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Verás «⏳ Guardado, subiendo…» y luego «✅ Publicado»; si falla la conexión, el texto queda guardado en este dispositivo y se reintenta solo sin duplicarse. Borra tu propio comentario con 🗑️ cuando quieras.",
@@ -4543,6 +4882,8 @@ document.querySelectorAll(".menu-tab").forEach((btn) => btn.addEventListener("cl
   if (btn.dataset.tab === "manual") renderManual();
   if (btn.dataset.tab === "admin") renderAdmin();
 }));
+document.querySelectorAll("[data-top-board]").forEach((btn) =>
+  btn.addEventListener("click", () => setTopBoard(btn.dataset.topBoard)));
 $("refreshTop").addEventListener("click", async () => {
   const btn = $("refreshTop");
   if (!btn || btn.disabled) return; // sin duplicar mientras carga
@@ -4575,7 +4916,7 @@ $("refreshTop").addEventListener("click", async () => {
     if (ok) {
       btn.classList.add("just-refreshed"); // pulso al terminar
       setTimeout(() => btn.classList.remove("just-refreshed"), 700);
-      toast("🌎 Top actualizado");
+      toast(topBoard === "hardcore" ? "💀 Top Hardcore actualizado" : "🌎 Top actualizado");
     } else {
       toast("⚠️ No se pudo actualizar el top. Revisa tu conexión.");
     }
@@ -4583,7 +4924,7 @@ $("refreshTop").addEventListener("click", async () => {
 });
 // Tocar fuera de la tarjeta de estadísticas la cierra (y guarda si es la tuya).
 $("panel-top").addEventListener("click", (e) => {
-  if (!e.target.closest(".top-row, .player-card")) closePlayerCard();
+  if (!e.target.closest(".top-row, .player-card, .top-board-tabs")) closePlayerCard();
 });
 $("panel-admin").addEventListener("click", (e) => {
   if (!e.target.closest(".admin-row, .player-card, .admin-tools, .admin-active")) closeAdminDetail();

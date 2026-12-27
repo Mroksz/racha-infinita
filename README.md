@@ -4,6 +4,12 @@ Juego web de **micro-retos en feed infinito**, estilo TikTok: cada tarjeta es un
 
 Proyecto de [SoyMr](https://soymr.fun).
 
+## 💀 Hardcore
+
+Modo en Inicio: **una sola vida** — si pierdes, perdiste: fin de partida al primer error o tiempo agotado. Empieza directo en nivel 6, con retos difíciles y cerebrales frecuentes desde el inicio, tiempo base súper corto (3.5s bajando hasta 1.8s; cada temporizador se recorta) y **sin ventajas** (nada de Apoyo, +3s ni Saltar). Cada acierto paga el **doble** de puntos con combo. La pausa congela el reto, en móvil y PC.
+
+Tiene **top aparte**: en 🌎 Top global, el selector «🌎 General | 💀 Hardcore» cambia a la tabla de la colección `hardcore/{uid}` (lectura pública, en vivo con `onSnapshot` y respaldo REST, orden mayor→menor, filas minimalistas con banner claro y punto verde de activo, sin reacciones; tu fila aparece siempre, aunque tengas 0). La marca se guarda local por cuenta y en `users.progress.hardcoreBest`, y la fila pública se encola en `localStorage` antes de subir: solo se borra la cola cuando Firestore confirma, con reintentos con espera creciente (tope 60 s), al volver online, recargar, abrir el Top o salir de la página, igual que la tabla general. Payload cerrado como el de `leaderboard` sin `reactions` (`name`, `displayName`, `guestName`, `accountType`, `photo`, `photoMeta`, `banner`, `bannerMeta`, `best`, `streak`, `level`, `games`, `coins`, `updatedAt`). Requiere reglas de Firestore para `hardcore` espejo de `leaderboard` (lectura pública, escritura solo del dueño con lista cerrada); si aún no están publicadas, la marca queda en cola y se reintenta sola.
+
 ## ⚡ Contrarreloj 60s
 
 Modo en Inicio: 60 segundos de retos seguidos sin vidas, puntos por acierto con combo, resultado al terminar y mejor marca del modo guardada local y en `users.progress.rushBest` (separada del récord del Top). La pausa congela la cuenta atrás.
