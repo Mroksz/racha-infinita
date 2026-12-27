@@ -538,7 +538,7 @@ setInterval(watchdog, 500);
 
 const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold",
   "reaction", "order", "truefalse", "pair", "rhythm", "safe", "word", "exactsum",
-  "osu", "aim", "keys"];
+  "osu", "aim", "keys", "exactcolor", "bigcompare", "simon", "bullseye"];
 const BRAIN = [ // [tipo, nivel que lo desbloquea]
   ["mirror", 2], ["chain", 2], ["count", 2], ["gridmemory", 3],
   ["anagram", 3], ["compare", 4], ["logic", 4]
@@ -562,6 +562,8 @@ function nextRound(retry = 0) {
        reaction: gameReaction, order: gameOrder, truefalse: gameTrueFalse,
        pair: gamePair, rhythm: gameRhythm, safe: gameSafe, word: gameWord,
        exactsum: gameExactSum, osu: gameOsu, aim: gameAim, keys: gameKeys,
+       exactcolor: gameExactColor, bigcompare: gameBigCompare,
+       simon: gameSimon, bullseye: gameBullseye,
        mirror: gameMirror, chain: gameChain, count: gameCount,
        gridmemory: gameGridMemory, anagram: gameAnagram,
        compare: gameCompare, logic: gameLogic })[type]();
@@ -1069,6 +1071,195 @@ function gameKeys() {
   startTimer(baseTime() + 2 + len * 0.35);
 }
 
+/* ---------- Retos nuevos: color, comparación, Simon y diana ---------- */
+function gameExactColor() {
+  // Elige el tono EXACTO al de arriba entre tonos vecinos. Al subir de
+  // nivel los distractores se acercan en matiz y luz: ojo fino.
+  const hue = rand(360);
+  const sat = 62 + rand(28);
+  const light = 42 + rand(18);
+  const step = clamp(44 - S.level * 4, 10, 44);
+  const offsets = shuffle([-2, -1, 1, 2]).slice(0, 3)
+    .map((k) => k * step + (rand(7) - 3));
+  const hsl = (h, l = light) => `hsl(${((h % 360) + 360) % 360} ${sat}% ${clamp(l, 24, 76)}%)`;
+  const opts = shuffle([
+    { color: hsl(hue), ok: true },
+    ...offsets.map((off, i) => ({
+      color: hsl(hue + off, light + (i === 0 ? (S.level >= 5 ? 5 : 9) : 0)),
+      ok: false
+    }))
+  ]);
+  const area = setCard("🎨 COLOR EXACTO", "Toca el tono idéntico",
+    "Solo uno es exactamente igual al de arriba 👀");
+  area.innerHTML =
+    `<div class="exact-color-target" style="background:${hsl(hue)}" aria-label="Color objetivo"></div>` +
+    `<div class="options exact-color-options">${opts.map((o, i) =>
+      `<button type="button" class="opt exact-color-opt" data-ok="${o.ok}" aria-label="Tono ${i + 1}">` +
+      `<span class="exact-color-swatch" style="background:${o.color}"></span><small>tecla ${i + 1}</small></button>`).join("")}</div>`;
+  bindOptions(area, (el) => el.dataset.ok === "true",
+    "🎨 Ese tono era parecido, no idéntico", 140);
+  startTimer(Math.max(baseTime() + 1, 4.5));
+}
+function gameBigCompare() {
+  // Mayor o menor rápido con números grandes: más cifras y más cercanía
+  // entre ambos conforme sube el nivel.
+  const digits = clamp(3 + Math.floor(S.level / 2), 3, 7);
+  const min = 10 ** (digits - 1), span = 9 * min;
+  const a = min + rand(span);
+  const closeness = clamp(0.22 - S.level * 0.018, 0.035, 0.22);
+  let b = a + Math.max(1, Math.round(a * closeness * (0.35 + Math.random() * 0.65))) *
+    (Math.random() < 0.5 ? -1 : 1);
+  if (b < min || b === a) b = a + Math.max(1, Math.round(a * closeness));
+  const wantGreater = Math.random() < 0.5;
+  const fmt = (n) => n.toLocaleString("es-MX");
+  const area = setCard("🔢 MAYOR O MENOR",
+    wantGreater ? "¡Toca el número MAYOR!" : "¡Toca el número MENOR!",
+    "Grandes y parecidos: fíjate bien 👀");
+  area.innerHTML = `<div class="options big-compare-options">
+    <button type="button" class="opt big-number" data-v="${a}">${fmt(a)}<small>tecla 1 · ←</small></button>
+    <button type="button" class="opt big-number" data-v="${b}">${fmt(b)}<small>tecla 2 · →</small></button>
+  </div>`;
+  const isRight = (el) => wantGreater
+    ? Number(el.dataset.v) === Math.max(a, b)
+    : Number(el.dataset.v) === Math.min(a, b);
+  bindOptions(area, isRight,
+    `🔢 Era ${fmt(wantGreater ? Math.max(a, b) : Math.min(a, b))}`, 130);
+  // Flechas izquierda/derecha además de 1-2 (bindOptions) y toque/clic.
+  const prevCleanup = S.cleanup;
+  const key = (e) => {
+    if (isTyping(e) || S.locked || S.paused) return;
+    const btns = area.querySelectorAll(".opt");
+    const btn = e.key === "ArrowLeft" ? btns[0] : e.key === "ArrowRight" ? btns[1] : null;
+    if (btn) { e.preventDefault(); isRight(btn) ? win(130) : fail(`🔢 Era ${fmt(wantGreater ? Math.max(a, b) : Math.min(a, b))}`); }
+  };
+  document.addEventListener("keydown", key);
+  S.cleanup = () => { document.removeEventListener("keydown", key); prevCleanup && prevCleanup(); };
+  startTimer(Math.max(baseTime() - 0.5, 3.8));
+}
+function gameSimon() {
+  // Simon corto: mira/escucha la secuencia de colores y repítela.
+  const pads = [
+    { name: "verde", cls: "simon-green", freq: 392 },
+    { name: "rojo", cls: "simon-red", freq: 494 },
+    { name: "amarillo", cls: "simon-yellow", freq: 587 },
+    { name: "azul", cls: "simon-blue", freq: 659 }
+  ];
+  const len = clamp(3 + Math.floor(S.level / 2), 3, 7);
+  const seq = Array.from({ length: len }, () => rand(4));
+  const area = setCard("🧩 SECUENCIA DE COLORES", "Mira la secuencia…",
+    "Después repítela tocando los colores en orden");
+  area.innerHTML = `<div class="count-badge" id="simonCount">👀 Mira bien…</div>
+    <div class="simon-grid">${pads.map((p, i) =>
+      `<button type="button" class="simon-pad ${p.cls}" data-i="${i}" disabled aria-label="Color ${p.name}, tecla ${i + 1}"><small>${i + 1}</small></button>`).join("")}</div>`;
+  const btns = [...area.querySelectorAll(".simon-pad")];
+  S.locked = true; // sin temporizador mientras se muestra
+  const flash = (i) => {
+    btns.forEach((b) => b.classList.remove("lit"));
+    btns[i].classList.add("lit");
+    beep(pads[i].freq, .18, "triangle", .14); buzz(18);
+    delay(() => btns[i].classList.remove("lit"), 260);
+  };
+  const stepMs = clamp(620 - S.level * 42, 330, 620);
+  seq.forEach((pad, i) => delay(() => { if (S.playing) flash(pad); }, 500 + i * stepMs));
+  delay(() => {
+    if (!S.playing) return;
+    btns.forEach((b) => { b.classList.remove("lit"); b.disabled = false; });
+    $("cardTitle").textContent = "¡Ahora repítela!";
+    let step = 0;
+    $("simonCount").textContent = `Van 0 / ${len}`;
+    const press = (i) => {
+      if (S.locked || S.paused) return;
+      flash(i);
+      if (i !== seq[step]) { fail("🧩 ¡Color fuera de orden!"); return; }
+      step++;
+      $("simonCount").textContent = `Van ${step} / ${len}`;
+      if (step >= len) win(160);
+    };
+    btns.forEach((btn) => btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); press(Number(btn.dataset.i));
+    }));
+    const key = (e) => {
+      if (isTyping(e)) return;
+      const i = Number(e.key) - 1;
+      if (i >= 0 && i < 4) { e.preventDefault(); press(i); }
+    };
+    document.addEventListener("keydown", key);
+    S.cleanup = () => document.removeEventListener("keydown", key);
+    S.locked = false; hud();
+    startTimer(baseTime() + 2.5 + len * 0.45);
+  }, 500 + len * stepMs + 320);
+}
+function gameBullseye() {
+  // Diana móvil: un solo tiro. Toca/clica directo sobre la diana o mueve
+  // la mira con WASD/flechas y dispara con Espacio/Enter. Al subir de
+  // nivel la diana se mueve más rápido y el centro válido se achica.
+  const area = setCard("🎯 TOCA EL CENTRO", "¡Acierta en el centro de la diana!",
+    "Un solo tiro · en PC mueve la mira con WASD/flechas y dispara con Espacio");
+  area.innerHTML = `<div class="arena bullseye-arena" id="bullArena">
+      <div class="bullseye" id="bullTarget" aria-hidden="true"><span></span></div>
+      <div class="bull-crosshair" id="bullCross" aria-hidden="true">＋</div>
+    </div>
+    <button type="button" class="action-btn" id="bullShoot">🎯 ¡Disparar!</button>`;
+  const arena = $("bullArena"), target = $("bullTarget"), cross = $("bullCross");
+  let tx = 18 + rand(64), ty = 18 + rand(64);       // centro de la diana (%)
+  let cx = 50, cy = 50;                              // mira (%)
+  let vx = (Math.random() < 0.5 ? -1 : 1) * (13 + S.level * 2.4);
+  let vy = (Math.random() < 0.5 ? -1 : 1) * (10 + S.level * 1.9);
+  let raf = 0, last = performance.now();
+  const paint = () => {
+    target.style.left = tx + "%"; target.style.top = ty + "%";
+    cross.style.left = cx + "%"; cross.style.top = cy + "%";
+  };
+  const move = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (!S.paused && !S.locked) {
+      tx += vx * dt; ty += vy * dt;
+      if (tx < 12 || tx > 88) { vx *= -1; tx = clamp(tx, 12, 88); }
+      if (ty < 14 || ty > 86) { vy *= -1; ty = clamp(ty, 14, 86); }
+      paint();
+    }
+    raf = requestAnimationFrame(move);
+  };
+  paint();
+  raf = requestAnimationFrame(move);
+  const shoot = () => {
+    if (S.locked || S.paused) return;
+    const rect = arena.getBoundingClientRect();
+    const dx = (cx - tx) / 100 * rect.width;
+    const dy = (cy - ty) / 100 * rect.height;
+    const dist = Math.hypot(dx, dy);
+    const bullRadius = clamp(34 - S.level * 2.2, 16, 34); // px del centro válido
+    cross.classList.add("shot");
+    beep(dist <= bullRadius ? 920 : 210, .14, "triangle", .15); buzz(dist <= bullRadius ? 25 : [50, 30, 70]);
+    dist <= bullRadius ? win(170)
+      : fail(dist <= bullRadius * 2.4 ? "🎯 ¡Cerca! Faltó centro" : "🎯 ¡Muy lejos del centro!");
+  };
+  arena.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (S.locked || S.paused) return;
+    const rect = arena.getBoundingClientRect();
+    cx = clamp((e.clientX - rect.left) / rect.width * 100, 0, 100);
+    cy = clamp((e.clientY - rect.top) / rect.height * 100, 0, 100);
+    paint(); shoot();
+  });
+  $("bullShoot").addEventListener("pointerdown", (e) => { e.preventDefault(); shoot(); });
+  const key = (e) => {
+    if (isTyping(e) || S.locked || S.paused) return;
+    const step = e.shiftKey ? 2 : 5;
+    const k = e.key.toLowerCase();
+    if (k === "arrowleft" || k === "a") cx = clamp(cx - step, 0, 100);
+    else if (k === "arrowright" || k === "d") cx = clamp(cx + step, 0, 100);
+    else if (k === "arrowup" || k === "w") cy = clamp(cy - step, 0, 100);
+    else if (k === "arrowdown" || k === "s") cy = clamp(cy + step, 0, 100);
+    else if (e.code === "Space" || e.key === "Enter") { e.preventDefault(); shoot(); return; }
+    else return;
+    e.preventDefault(); paint(); sfx.tap();
+  };
+  document.addEventListener("keydown", key);
+  S.cleanup = () => { cancelAnimationFrame(raf); document.removeEventListener("keydown", key); };
+  startTimer(Math.max(baseTime() + 2, 5));
+}
+
 /* ---------- Retos cerebrales (se desbloquean por nivel) ---------- */
 function optGrid(opts, fmt = (o) => o) {
   return `<div class="options${opts.length === 3 ? " three" : ""}">${opts.map((o, i) =>
@@ -1337,6 +1528,7 @@ function startGame() {
   S.games++; progressSet("games", S.games); touchProgress();
   safeCall(() => syncLeaderboard({ render:false }));
   shownScore = 0; unlockAudio(); sfx.good();
+  updatePresenceNow(); // playing=true en cuanto empieza la partida
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   safeCall(hud); toast("🔥 ¡Mantén la racha!");
@@ -1356,6 +1548,7 @@ function showGameOverOverlay() {
 function gameOver() {
   if (S.phase === "over" && !S.playing) { showGameOverOverlay(); return; }
   S.playing = false; S.paused = false; S.locked = true; setPhase("over");
+  updatePresenceNow(); // playing=false: queda activo en menú
   S.transitionSeq++; clearTimeout(S.advanceTimer);
   $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   $("pauseBtn").textContent = "⏸️";
@@ -1491,6 +1684,8 @@ function renderAuth() {
   }
 }
 function setAccess(next, nextProfile = null, saveOutgoing = true) {
+  // La cuenta saliente se marca offline antes de cambiar de identidad.
+  if (access !== "choose") stopPresenceHeartbeat({ offline: true });
   // Guarda el progreso saliente bajo SU cuenta antes de cambiar.
   if (saveOutgoing && access !== "choose") saveProgress(false);
   clearTimeout(cloudSyncTimer); clearTimeout(syncRetryTimer);
@@ -1517,6 +1712,7 @@ function enterGuest(name) {
     return;
   }
   const outgoingAccess = access, outgoingGuestName = guestName;
+  if (outgoingAccess !== "choose") stopPresenceHeartbeat({ offline: true });
   if (outgoingAccess !== "choose") saveProgress(false);
   const prev = { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, games:S.games };
   const prevLast = outgoingAccess === "guest" ? store.get(pkey("lastPlayed"), null) : null;
@@ -1554,6 +1750,7 @@ $("guestNameInput").addEventListener("keydown", (e) => {
 $("guestLoginBtn").addEventListener("click", () => { saveProgress(false); setAccess("choose", null, false); });
 $("signOutBtn").addEventListener("click", async () => {
   const epoch = accountEpoch;
+  stopPresenceHeartbeat({ offline: true }); // antes del signOut de Firebase
   saveProgress(false); // el progreso queda guardado bajo esta cuenta
   googleNeedsReconnect = false;
   try { const fb = await firebaseReady(); if (fb) await fb.authMod.signOut(fb.auth); } catch {}
@@ -1594,6 +1791,7 @@ function saveCustomization(message) {
   persistCustomization();
   renderStart(); hud();
   if (message) { $("customMsg").textContent = message; toast(message); }
+  updatePresenceNow(); // presencia con nombre/foto nuevos
   syncLeaderboard(); // el Top/Admin se actualizan con nombre y foto nuevos
 }
 $("displayNameSave").addEventListener("click", () => {
@@ -2107,6 +2305,191 @@ async function resolveFirebaseUser() {
   rememberCloudUid(user.uid);
   return { fb, user };
 }
+/* ---------- Presencia en vivo ----------
+   Heartbeat presence/{uid} cada 20 s con {name, photo, playing,
+   lastSeen}: playing=true durante la partida y false en el menú.
+   Al ocultar/cerrar/cambiar de cuenta se marca offline (playing=false
+   y lastSeen vencido) de forma best-effort; si el cierre no deja
+   escribir, el lastSeen caduca solo a los 60 s. Si las reglas de
+   presence aún no están publicadas, todo degrada en silencio y se
+   reintenta en el siguiente heartbeat. */
+const PRESENCE_HEARTBEAT_MS = 20000;
+const PRESENCE_ACTIVE_MS = 60000;
+let presenceTimer = 0, presenceUid = null, presenceEpoch = -1;
+let presenceWriting = false, presenceWriteQueued = false;
+let presenceWriteWarned = false, presenceReadWarned = false;
+let presenceCache = new Map(); // uid -> {name, photo, playing, lastSeen}
+let presenceUnsub = null, presenceLiveStarting = false, presenceUiTimer = 0;
+const presencePayload = (offline = false) => {
+  const rawPhoto = profilePhotoUrl() || "";
+  return {
+    name: displayName().slice(0, 24) || "Jugador",
+    photo: rawPhoto.length <= 200000 ? safeImgSrc(rawPhoto) : "",
+    playing: !offline && !!S.playing && !document.hidden,
+    lastSeen: offline ? Date.now() - PRESENCE_ACTIVE_MS - 1000 : Date.now()
+  };
+};
+async function writePresenceDoc(uid, payload) {
+  const fb = fbInstance || await firebaseReady();
+  if (!fb || !uid) return false;
+  await fb.fsMod.setDoc(fb.fsMod.doc(fb.db, "presence", uid), payload, { merge: true });
+  return true;
+}
+async function writePresenceNow() {
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose" || document.hidden) return false;
+  if (presenceWriting) { presenceWriteQueued = true; return false; }
+  presenceWriting = true;
+  const epoch = accountEpoch;
+  try {
+    const session = await firebaseUser();
+    if (!session?.user || epoch !== accountEpoch || access === "choose" || document.hidden)
+      return false;
+    presenceUid = session.user.uid;
+    presenceEpoch = epoch;
+    await writePresenceDoc(presenceUid, presencePayload(false));
+    presenceWriteWarned = false;
+    return true;
+  } catch (err) {
+    if (!presenceWriteWarned) {
+      presenceWriteWarned = true;
+      console.warn("[Racha] presence heartbeat (¿reglas de presence publicadas?)", err);
+    }
+    return false;
+  } finally {
+    presenceWriting = false;
+    if (presenceWriteQueued) {
+      presenceWriteQueued = false;
+      if (epoch === accountEpoch && access !== "choose" && !document.hidden)
+        writePresenceNow();
+    }
+  }
+}
+function startPresenceHeartbeat() {
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose" || document.hidden) return;
+  clearInterval(presenceTimer);
+  writePresenceNow();
+  presenceTimer = setInterval(writePresenceNow, PRESENCE_HEARTBEAT_MS);
+}
+function updatePresenceNow() {
+  if (!window.RACHA_FIREBASE_CONFIG || access === "choose" || document.hidden) return;
+  if (!presenceTimer) startPresenceHeartbeat();
+  else writePresenceNow();
+}
+function stopPresenceHeartbeat({ offline = false } = {}) {
+  clearInterval(presenceTimer);
+  presenceTimer = 0;
+  presenceWriteQueued = false;
+  const uid = presenceUid || storedCloudUid();
+  presenceUid = null;
+  presenceEpoch = -1;
+  if (offline && uid && access !== "choose" && fbInstance) {
+    // Best-effort con la sesión actual: al cerrar sesión esto va ANTES
+    // del signOut; al ocultar/cerrar, lastSeen vencido lo marca offline
+    // aunque la escritura no alcance a salir.
+    writePresenceDoc(uid, presencePayload(true)).catch((err) => {
+      if (!presenceWriteWarned) console.warn("[Racha] presence offline", err);
+    });
+  }
+}
+const presenceOf = (uid) => {
+  const p = uid ? presenceCache.get(uid) : null;
+  if (!p) return null;
+  const lastSeen = topTs(p.lastSeen);
+  return lastSeen && Date.now() - lastSeen < PRESENCE_ACTIVE_MS
+    ? { ...p, lastSeen, playing: !!p.playing } : null;
+};
+const presenceBadgeInner = (p) => p
+  ? `<span class="presence-dot" aria-hidden="true"></span>${p.playing ? "jugando" : "activo"}`
+  : "";
+function presenceBadgeHtml(uid) {
+  if (!uid) return "";
+  const p = presenceOf(uid);
+  return `<span class="presence-badge${p ? " on" : ""}${p?.playing ? " playing" : ""}" ` +
+    `data-presence-uid="${esc(uid)}" title="${p ? (p.playing ? "Está jugando ahora" : "Activo ahora") : ""}">` +
+    `${presenceBadgeInner(p)}</span>`;
+}
+function refreshPresenceBadges() {
+  document.querySelectorAll("[data-presence-uid]").forEach((el) => {
+    const p = presenceOf(el.dataset.presenceUid);
+    el.className = "presence-badge" + (p ? " on" : "") + (p?.playing ? " playing" : "");
+    el.title = p ? (p.playing ? "Está jugando ahora" : "Activo ahora") : "";
+    el.innerHTML = presenceBadgeInner(p);
+  });
+}
+const presenceAgo = (ts) => {
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 5) return "ahora";
+  if (sec < 60) return `hace ${sec} s`;
+  return relativeTime(ts);
+};
+function renderAdminActive() {
+  const box = $("adminActive");
+  if (!box) return;
+  if (!isAdmin()) { box.innerHTML = ""; return; }
+  const active = [...presenceCache.entries()]
+    .map(([uid, p]) => ({ uid, ...presenceOf(uid) }))
+    .filter((p) => p.lastSeen)
+    .sort((a, b) => Number(b.playing) - Number(a.playing) || b.lastSeen - a.lastSeen);
+  const playing = active.filter((p) => p.playing).length;
+  box.innerHTML =
+    `<div class="admin-active-head"><strong>🟢 Activos ahora</strong>` +
+    `<span>${active.length} activo${active.length === 1 ? "" : "s"} · ${playing} jugando</span></div>` +
+    (active.length
+      ? `<div class="admin-active-list">` + active.map((p) =>
+          `<div class="admin-active-row">` +
+          avatarHtml(safeImgSrc(p.photo)) +
+          `<span class="admin-active-meta"><strong>${esc(p.name || "Jugador")}</strong>` +
+          `<small>${p.playing ? "🎮 Jugando" : "🏠 En menú"} · ${presenceAgo(p.lastSeen)}</small></span>` +
+          `<span class="admin-active-status"><span class="presence-dot" aria-hidden="true"></span>${p.playing ? "jugando" : "activo"}</span>` +
+          `</div>`).join("") + `</div>`
+      : `<p class="admin-active-empty">Nadie activo en este momento.</p>`);
+}
+function refreshPresenceUi() {
+  refreshPresenceBadges();
+  if (isAdmin() && !$("panel-admin").classList.contains("hidden")) renderAdminActive();
+}
+async function startPresenceLive() {
+  if (!window.RACHA_FIREBASE_CONFIG || presenceUnsub || presenceLiveStarting) return;
+  presenceLiveStarting = true;
+  try {
+    const fb = await firebaseReady();
+    if (!fb || typeof fb.fsMod.onSnapshot !== "function") return;
+    presenceUnsub = fb.fsMod.onSnapshot(
+      fb.fsMod.collection(fb.db, "presence"),
+      (snap) => {
+        presenceReadWarned = false;
+        presenceCache = new Map(snap.docs.map((d) => {
+          let data;
+          try { data = d.data({ serverTimestamps: "estimate" }); }
+          catch { data = d.data(); }
+          return [d.id, data || {}];
+        }));
+        refreshPresenceUi();
+      },
+      (err) => {
+        presenceUnsub = null;
+        if (!presenceReadWarned) {
+          presenceReadWarned = true;
+          console.warn("[Racha] presence onSnapshot (¿reglas de presence publicadas?)", err);
+        }
+      });
+    // Caducidad visual: sin heartbeat nuevo, el punto/activo desaparece
+    // a los 60 s aunque no llegue otro snapshot.
+    clearInterval(presenceUiTimer);
+    presenceUiTimer = setInterval(() => {
+      if (!$("panel-top").classList.contains("hidden") ||
+          !$("panel-admin").classList.contains("hidden")) refreshPresenceUi();
+    }, 15000);
+  } catch (err) {
+    if (!presenceReadWarned) {
+      presenceReadWarned = true;
+      console.warn("[Racha] startPresenceLive", err);
+    }
+  } finally {
+    presenceLiveStarting = false;
+  }
+}
+
 let leaderboardCache = null, leaderboardToken = 0;
 // Últimas filas conocidas de cada fuente del Top: leaderboard (pública) y
 // users con progress.best>0 (solo legible por el admin; para los demás
@@ -2303,7 +2686,7 @@ function topRowHtml(r, i, rankLabel = null) {
     (banner ? `<span class="top-banner-bg" aria-hidden="true"><img src="${esc(banner)}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(r.bannerMeta)}></span>` : "") +
     `<div class="top-row-main"><em>${rankLabel || ["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>` +
     avatarHtml(safeImgSrc(r.photo), r.photoMeta) +
-    `<span class="top-name">${name}</span>` +
+    `<span class="top-name"><span class="top-name-text">${name}</span>${presenceBadgeHtml(r.uid)}</span>` +
     (placed ? `<span class="top-reactions">${placed}</span>` : "") +
     `<b>${Number(r.best) || 0} pts</b>` +
     `<button type="button" class="top-react-btn" data-player-palette="${esc(key)}" aria-expanded="${paletteOpen}" aria-label="Reaccionar a ${name}" title="Reaccionar">${paletteOpen ? "✕" : "😊"}</button>` +
@@ -2683,6 +3066,7 @@ async function renderLeaderboard({ forceFresh = false } = {}) {
     return true;
   }
   startLeaderboardLive();
+  startPresenceLive(); // punto verde «activo/jugando» en cada fila
   ensureTopFallback(); // respaldo cada 15 s si el snapshot falla
   if (!leaderboardCache) box.innerHTML = `${syncNoticeHtml()}<p class="empty">Cargando tabla…</p>`;
   try {
@@ -2856,6 +3240,7 @@ async function loadCloudProgressNow({ notify = false } = {}) {
    ni mezcla cuentas (época + identidad verificadas en cada paso). */
 function registerCloudAccount(options = {}) {
   if (!window.RACHA_FIREBASE_CONFIG || access === "choose") return Promise.resolve(false);
+  startPresenceHeartbeat(); // presence/{uid} cada 20 s desde que entra
   loadCloudProgress(options);
   // Al entrar/recargar/reconectar también salen los comentarios en cola de
   // esta cuenta; syncLeaderboard procesa la cola persistente del Top.
@@ -3688,6 +4073,8 @@ function clearAdminData() {
   stopAdminLive();
   adminPlayers = []; adminLoaded = false; adminNote = ""; selectedAdminUid = null;
   const list = $("adminList"), detail = $("adminDetail"), note = $("adminNote");
+  const active = $("adminActive");
+  if (active) active.innerHTML = "";
   if (list) list.innerHTML = "";
   if (detail) { detail.classList.add("hidden"); detail.innerHTML = ""; }
   if (note) note.textContent = "";
@@ -3826,6 +4213,8 @@ async function renderAdmin(force = false) {
   // Sin caché vieja: cada vez que se abre Admin se lee fresco (y la
   // escucha en vivo lo mantiene al día con usuarios nuevos).
   if (!adminLoaded) note.textContent = "Cargando jugadores…";
+  startPresenceLive(); // 🟢 Activos ahora, en vivo
+  renderAdminActive();
   startAdminLive();
   try {
     const fb = await firebaseReady();
@@ -3859,6 +4248,7 @@ async function renderAdmin(force = false) {
 }
 function drawAdminList() {
   if (!isAdmin()) return;
+  renderAdminActive();
   const q = ($("adminSearch").value || "").trim().toLowerCase();
   const sort = $("adminSort").value;
   const key = { best: p => p.best, games: p => p.games, recent: p => Math.max(p.lastPlayed, p.updatedAt),
@@ -3987,7 +4377,7 @@ const MANUAL_GENERAL = [
     win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu cuenta se registra en la nube en cuanto entras (aunque aún no juegues) y tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
-    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos. Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
+    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos; si ese jugador está activo ahora verás un punto verde «activo» junto a su nombre, o «jugando» si está en partida. Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso. Con 😊 reaccionas a cualquier jugador del top (una reacción por usuario, la tuya en dorado; toca la misma otra vez para quitarla)." },
   { icon:"💬", name:"Comentarios y reacciones", how:"Cada jugador tiene sus comentarios dentro de su perfil en el 🌎 Top global (toca su fila; en PC también con clic derecho): se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Verás «⏳ Guardado, subiendo…» y luego «✅ Publicado»; si falla la conexión, el texto queda guardado en este dispositivo y se reintenta solo sin duplicarse. Borra tu propio comentario con 🗑️ cuando quieras.",
@@ -3995,7 +4385,7 @@ const MANUAL_GENERAL = [
   { icon:"📬", name:"Feedback para SoyMr", how:"En 👤 Perfil, debajo de tu banner, está la sección 💬 Feedback: cuéntale a SoyMr qué te gustó, qué falló o qué juego quieres ver.",
     win:"Envía con Google o como invitado con nombre (máx. 500 caracteres): Enter envía y Shift+Enter hace salto de línea. Tu mensaje le llega a SoyMr para tomarlo en cuenta.",
     controls:"Escribe en la caja y toca «Enviar feedback». Sin sesión o sin nombre de invitado, primero entra a tu cuenta." },
-  { icon:"🛡️", name:"Admin (solo Jaret)", how:"La pestaña 🛡️ Admin solo aparece en la cuenta del admin. Ahí aparecen todos los usuarios que se crean (Google e invitados con nombre), desde que entran aunque aún no jueguen, con su progreso completo y sin correos; la lista se actualiza sola cuando alguien nuevo se registra o suma puntos.",
+  { icon:"🛡️", name:"Admin (solo Jaret)", how:"La pestaña 🛡️ Admin solo aparece en la cuenta del admin. Ahí aparecen todos los usuarios que se crean (Google e invitados con nombre), desde que entran aunque aún no jueguen, con su progreso completo y sin correos; la lista se actualiza sola cuando alguien nuevo se registra o suma puntos. Arriba, «🟢 Activos ahora» muestra en vivo quién está jugando y quién está en el menú, con su foto, nombre y hace cuánto se le vio.",
     win:"Al tocar un jugador, el admin puede ♻️ Reiniciar su marca (récord, racha, nivel y partidas en 0) o 🚫 Quitarlo del top, siempre con confirmación antes. También puede borrar cualquier comentario de un perfil con 🗑️.",
     controls:"Solo la cuenta admin ve estas opciones; para los demás jugadores no existen." }
 ];
@@ -4019,6 +4409,10 @@ const MANUAL_GAMES = [
   { id:"osu", icon:"🎵", name:"Osu!", how:"Haz clic en los círculos numerados en orden: 1, 2, 3… El círculo que sigue está marcado en dorado.", win:"Ganas al completar la secuencia. Pierdes si tocas un círculo fuera de orden.", controls:"Ratón o dedo. Ideal en modo PC 🖥️." },
   { id:"aim", icon:"🎯", name:"Puntería", how:"Aparece un objetivo cada vez: acierta la cantidad que pide el contador. Cada clic fuera del objetivo cuenta como fallo.", win:"Ganas al llegar a los aciertos. Pierdes con 3 fallos o sin tiempo.", controls:"Ratón o dedo, rápido y preciso." },
   { id:"keys", icon:"⌨️", name:"Teclas", how:"Pulsa la secuencia de teclas en orden: WASD, flechas y letras Q, E, R, F. La tecla actual está marcada en dorado.", win:"Ganas al completar la secuencia. Pierdes si pulsas otra tecla.", controls:"PC: teclado. Móvil: toca la tecla marcada." },
+  { id:"exactcolor", icon:"🎨", name:"Color exacto", how:"Arriba hay un color objetivo y abajo 4 tonos parecidos. Solo uno es exactamente idéntico: encuéntralo.", win:"Ganas al tocar el tono idéntico. Pierdes con un tono parecido o sin tiempo. A más nivel, los tonos se parecen más.", controls:"Dedo/clic en el tono, o teclas 1–4 en PC." },
+  { id:"bigcompare", icon:"🔢", name:"Mayor o menor rápido", how:"Dos números grandes y parecidos: toca el MAYOR o el MENOR según lo que pida la tarjeta.", win:"Ganas eligiendo el correcto. Pierdes con el otro o sin tiempo. A más nivel, más cifras y más cercanía entre ambos.", controls:"Dedo/clic, teclas 1–2 o flechas ← → en PC." },
+  { id:"simon", icon:"🧩", name:"Secuencia de colores", how:"Mira y escucha la secuencia de colores que se ilumina (tipo Simon) y después repítela en el mismo orden.", win:"Ganas al repetirla completa. Pierdes si tocas un color fuera de orden. A más nivel, secuencia más larga y rápida.", controls:"Dedo/clic en los colores, o teclas 1–4 en PC." },
+  { id:"bullseye", icon:"🎯", name:"Toca el centro", how:"La diana se mueve por la arena y tienes un solo tiro: acierta en su centro dorado.", win:"Ganas si el tiro cae en el centro. Pierdes si cae fuera, aunque sea cerca. A más nivel, la diana va más rápido y el centro válido se achica.", controls:"Móvil: toca directo sobre la diana. PC: clic, o mueve la mira con WASD/flechas y dispara con Espacio/Enter o el botón." },
   { id:"mirror", icon:"🪞", name:"Espejo", how:"Mira la figura de puntos y elige cuál de las 4 opciones es su reflejo en un espejo: izquierda y derecha se voltean, arriba y abajo quedan igual.", win:"Ganas con el reflejo correcto. Pierdes si eliges la figura igual, volteada de arriba/abajo o girada.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
   { id:"chain", icon:"⛓️", name:"Cadena", how:"Resuelve la operación completa paso a paso, respetando paréntesis y multiplicaciones antes que sumas/restas.", win:"Ganas con el resultado exacto. Pierdes con otro.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
   { id:"count", icon:"👀", name:"Cuenta", how:"Cuenta cuántos emojis del tipo pedido hay entre distractores muy parecidos. No cuentes los otros.", win:"Ganas con la cantidad exacta. Pierdes si te equivocas por uno.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 2+" },
@@ -4108,16 +4502,22 @@ $("panel-top").addEventListener("click", (e) => {
   if (!e.target.closest(".top-row, .player-card")) closePlayerCard();
 });
 $("panel-admin").addEventListener("click", (e) => {
-  if (!e.target.closest(".admin-row, .player-card, .admin-tools")) closeAdminDetail();
+  if (!e.target.closest(".admin-row, .player-card, .admin-tools, .admin-active")) closeAdminDetail();
 });
 window.addEventListener("pagehide", () => {
   if (access === "choose") return;
+  stopPresenceHeartbeat({ offline: true }); // offline al cerrar
   saveProgress(false);
   clearTimeout(cloudSyncTimer);
   syncLeaderboard({ render:false }); // intento de subir lo sumado al salir
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "hidden" || access === "choose") return;
+  if (access === "choose") return;
+  if (document.visibilityState === "visible") {
+    startPresenceHeartbeat(); // vuelve activo al regresar a la pestaña
+    return;
+  }
+  stopPresenceHeartbeat({ offline: true }); // offline al ocultar
   saveProgress(false);
   clearTimeout(cloudSyncTimer);
   syncLeaderboard({ render:false });
@@ -4130,6 +4530,7 @@ window.addEventListener("online", () => {
     if (!$("panel-top").classList.contains("hidden")) renderLeaderboard({ forceFresh: true });
     return;
   }
+  startPresenceHeartbeat(); // presencia de vuelta al recuperar conexión
   flushPendingComments({ quiet: true });
   syncLeaderboard({ reason: "online" }).then(() => {
     if (!$("panel-top").classList.contains("hidden")) renderLeaderboard();
