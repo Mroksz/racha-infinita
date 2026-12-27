@@ -924,3 +924,69 @@ body.pc .big-number{font-size:min(3rem,7vh)}
 .admin-active-status{flex:none;display:inline-flex;align-items:center;gap:5px;
   color:#bbf7d0;font-size:.76rem;font-weight:900;white-space:nowrap}
 .admin-active-empty{margin:8px 0 0;color:rgba(255,255,255,.62);font-size:.88rem}
+
+/* ---------- Anti-caché 20261226-22: Top minimalista ----------
+   Banner sutil con velo oscuro fuerte, actividad = solo punto verde
+   chico (pulsante si juega), reacciones en chips mini de una línea
+   sin bordes dorados gruesos. Nombre y puntos mandan. */
+.top-list li.top-row.has-banner{background:#14141f}
+.top-list li.top-row .top-banner-bg img{opacity:.3;
+  filter:saturate(.7) brightness(.8)}
+.top-banner-bg::after{background:
+  linear-gradient(90deg,rgba(11,10,22,.9),rgba(11,10,22,.78) 55%,rgba(11,10,22,.88))}
+.top-row-main{text-shadow:0 1px 4px rgba(0,0,0,.55)}
+.top-row.me{border-color:rgba(251,191,36,.35)}
+.top-row.selected{box-shadow:none;border-color:rgba(251,191,36,.55)}
+/* Actividad: punto solo, sin badge de texto */
+.top-name{flex-wrap:nowrap;gap:5px}
+.presence-badge{display:none;padding:0;border:0;background:none}
+.presence-badge.on{display:inline-flex}
+.presence-badge.playing{background:none}
+.presence-dot{width:8px;height:8px;flex:none;
+  box-shadow:0 0 0 2px rgba(74,222,128,.18)}
+.presence-badge.playing .presence-dot{animation:presencePulse 1.6s ease-in-out infinite}
+@keyframes presencePulse{
+  0%,100%{box-shadow:0 0 0 2px rgba(74,222,128,.28)}
+  50%{box-shadow:0 0 0 5px rgba(74,222,128,.05)}}
+@media(prefers-reduced-motion:reduce){
+  .presence-badge.playing .presence-dot{animation:none}}
+/* Reacciones mini: emoji + foto, una línea, borde fino; la tuya se
+   marca con un tinte dorado suave, sin anillo grueso */
+.reaction-placed{gap:3px;padding:1px 6px 1px 5px;font-size:.8rem;
+  border-color:rgba(255,255,255,.12);background:rgba(10,8,24,.45)}
+.reaction-placed.mine{border-color:rgba(251,191,36,.45);
+  background:rgba(251,191,36,.14);box-shadow:none}
+.reaction-emoji{font-size:.84rem}
+.reaction-person .avatar-wrap,.reaction-person .avatar-fallback{
+  width:16px!important;height:16px!important;min-width:16px;
+  max-width:16px;max-height:16px;font-size:.58rem}
+.reaction-stack .reaction-person{margin-left:-5px}
+.reaction-stack .reaction-person:first-child{margin-left:0}
+.reaction-stack .avatar-wrap,.reaction-stack .avatar-fallback{
+  box-shadow:0 0 0 1.5px rgba(20,20,31,.9)}
+.reaction-count{font-size:.68rem;color:rgba(255,255,255,.75)}
+.reaction-names{font-size:.68rem}
+.top-reactions{flex-wrap:nowrap;gap:3px;max-width:46%;overflow:hidden}
+.top-reactions .reaction-placed{flex:none;padding:1px 6px 1px 5px;
+  font-size:.8rem;backdrop-filter:none}
+.top-reactions .reaction-person .avatar-wrap,
+.top-reactions .reaction-person .avatar-fallback{
+  width:16px!important;height:16px!important;min-width:16px;
+  max-width:16px;max-height:16px}
+.top-react-btn{width:32px;height:32px;font-size:1rem;
+  border-color:rgba(255,255,255,.22);background:rgba(10,8,24,.45);
+  backdrop-filter:none}
+@media(max-width:560px){
+  body:not(.pc) .top-reactions{flex-wrap:nowrap;max-width:100%;
+    overflow:hidden;margin-top:3px}
+  body:not(.pc) .top-reactions .reaction-placed{flex:none;
+    padding:1px 6px 1px 5px;font-size:.78rem}
+  body:not(.pc) .top-reactions .reaction-person .avatar-wrap,
+  body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
+    width:15px!important;height:15px!important;min-width:15px;
+    max-width:15px;max-height:15px}
+  body:not(.pc) .top-react-btn{width:30px;height:30px}
+}
+/* Al expandir un chip para ver nombres, la línea sí puede envolver */
+.top-reactions:has(.reaction-placed.expanded){flex-wrap:wrap;overflow:visible}
+.top-reactions .reaction-placed.expanded{flex:0 1 auto}

@@ -2398,21 +2398,38 @@ const presenceOf = (uid) => {
   return lastSeen && Date.now() - lastSeen < PRESENCE_ACTIVE_MS
     ? { ...p, lastSeen, playing: !!p.playing } : null;
 };
+// En el Top la actividad es solo un punto verde chico junto al nombre
+// (pulsante si está jugando); el texto vive en el title y en Admin.
+// Una fila fusionada puede traer varios uids (duplicado dedupeado): basta
+// que cualquiera esté activo para encender el punto.
+const presenceOfAny = (uids) => {
+  let found = null;
+  for (const uid of uids || []) {
+    const p = presenceOf(uid);
+    if (p?.playing) return p;
+    if (p && !found) found = p;
+  }
+  return found;
+};
 const presenceBadgeInner = (p) => p
-  ? `<span class="presence-dot" aria-hidden="true"></span>${p.playing ? "jugando" : "activo"}`
-  : "";
-function presenceBadgeHtml(uid) {
-  if (!uid) return "";
-  const p = presenceOf(uid);
+  ? `<span class="presence-dot" aria-hidden="true"></span>` : "";
+function presenceBadgeHtml(rowOrUid) {
+  const uids = [...new Set((typeof rowOrUid === "object" && rowOrUid
+    ? [rowOrUid.uid, ...(rowOrUid.mergedUids || [])] : [rowOrUid]).filter(Boolean))];
+  if (!uids.length) return "";
+  const p = presenceOfAny(uids);
   return `<span class="presence-badge${p ? " on" : ""}${p?.playing ? " playing" : ""}" ` +
-    `data-presence-uid="${esc(uid)}" title="${p ? (p.playing ? "Está jugando ahora" : "Activo ahora") : ""}">` +
+    `data-presence-uids="${esc(uids.join(" "))}" role="img" ` +
+    `aria-label="${p ? (p.playing ? "Jugando ahora" : "Activo ahora") : ""}" ` +
+    `title="${p ? (p.playing ? "Está jugando ahora" : "Activo ahora") : ""}">` +
     `${presenceBadgeInner(p)}</span>`;
 }
 function refreshPresenceBadges() {
-  document.querySelectorAll("[data-presence-uid]").forEach((el) => {
-    const p = presenceOf(el.dataset.presenceUid);
+  document.querySelectorAll("[data-presence-uids]").forEach((el) => {
+    const p = presenceOfAny((el.dataset.presenceUids || "").split(" ").filter(Boolean));
     el.className = "presence-badge" + (p ? " on" : "") + (p?.playing ? " playing" : "");
     el.title = p ? (p.playing ? "Está jugando ahora" : "Activo ahora") : "";
+    el.setAttribute("aria-label", p ? (p.playing ? "Jugando ahora" : "Activo ahora") : "");
     el.innerHTML = presenceBadgeInner(p);
   });
 }
@@ -2580,7 +2597,7 @@ function mergeRow(a, b) {
   const fresh = topTs(b.updatedAt) > topTs(a.updatedAt) ? b : a;
   const stale = fresh === a ? b : a;
   return { ...lo, ...hi,
-    uid: (a.hasLeaderboard && a.uid) || (b.hasLeaderboard && b.uid) ||
+    uid: (hi.hasLeaderboard && hi.uid) || (lo.hasLeaderboard && lo.uid) ||
       hi.uid || lo.uid || null,
     hasLeaderboard: !!(a.hasLeaderboard || b.hasLeaderboard),
     name: fresh.name || stale.name || "",
@@ -2601,6 +2618,8 @@ function mergeRow(a, b) {
     updatedAt: Math.max(topTs(a.updatedAt), topTs(b.updatedAt)) || null,
     reactions: { ...((lo.reactions && typeof lo.reactions === "object") ? lo.reactions : {}),
       ...((hi.reactions && typeof hi.reactions === "object") ? hi.reactions : {}) },
+    mergedUids: [...new Set([a.uid, b.uid,
+      ...(a.mergedUids || []), ...(b.mergedUids || [])].filter(Boolean))],
     isMe: !!(a.isMe || b.isMe) };
 }
 
@@ -2618,10 +2637,10 @@ const shortReactionName = (name) => {
 };
 const reactionAvatarHtml = (person) => person.photo ? avatarHtml(person.photo)
   : `<span class="avatar-fallback">${esc((person.name || "?").trim().charAt(0).toUpperCase() || "?")}</span>`;
-// Reacciones minimalistas en general: pocas (<=3) = chip emoji+foto+
-// nombre corto; muchas = agrupadas por emoji con fotos apiladas y
-// contador, y los nombres se ven al tocar el chip (se expande chico).
-// Así la fila/comentario no crece aunque haya muchas reacciones.
+// Reacciones minimalistas en general: siempre chips mini agrupados por
+// emoji (emoji + foto(s) apiladas + contador si son varias), en una
+// línea y sin nombres a la vista; los nombres se ven solo al tocar el
+// chip (se expande chico). Así la fila no se choca aunque haya muchas.
 function reactionGroupsHtml(reactions, allowed, comment = null) {
   const map = (reactions && typeof reactions === "object") ? reactions : {};
   const myUid = storedCloudUid();
@@ -2633,18 +2652,10 @@ function reactionGroupsHtml(reactions, allowed, comment = null) {
     groups.get(reaction.emoji).push(reactionPerson(uid, reaction, comment, myUid));
   });
   if (!groups.size) return "";
-  const total = [...groups.values()].reduce((n, p) => n + p.length, 0);
   const mine = myUid ? reactionOf(map[myUid]).emoji : "";
   return allowed.filter((e) => groups.has(e)).map((e) => {
     const people = groups.get(e);
     const names = people.map((x) => x.name).join(", ");
-    if (total <= 3) {
-      const who = people.map((person) =>
-        `<span class="reaction-person" title="${esc(person.name)}">` +
-        reactionAvatarHtml(person) +
-        `<span class="reaction-person-name">${esc(shortReactionName(person.name))}</span></span>`).join("");
-      return `<span class="reaction-placed${mine === e ? " mine" : ""}" title="${esc(names)}"><span class="reaction-emoji">${e}</span>${who}</span>`;
-    }
     const stack = people.slice(0, 3).map((person) =>
       `<span class="reaction-person" title="${esc(person.name)}">${reactionAvatarHtml(person)}</span>`).join("");
     const count = people.length > 1 ? `<span class="reaction-count">${people.length}</span>` : "";
@@ -2686,7 +2697,7 @@ function topRowHtml(r, i, rankLabel = null) {
     (banner ? `<span class="top-banner-bg" aria-hidden="true"><img src="${esc(banner)}" alt="" referrerpolicy="no-referrer"${photoMetaStyle(r.bannerMeta)}></span>` : "") +
     `<div class="top-row-main"><em>${rankLabel || ["🥇","🥈","🥉"][i] || (i + 1) + "."}</em>` +
     avatarHtml(safeImgSrc(r.photo), r.photoMeta) +
-    `<span class="top-name"><span class="top-name-text">${name}</span>${presenceBadgeHtml(r.uid)}</span>` +
+    `<span class="top-name"><span class="top-name-text">${name}</span>${presenceBadgeHtml(r)}</span>` +
     (placed ? `<span class="top-reactions">${placed}</span>` : "") +
     `<b>${Number(r.best) || 0} pts</b>` +
     `<button type="button" class="top-react-btn" data-player-palette="${esc(key)}" aria-expanded="${paletteOpen}" aria-label="Reaccionar a ${name}" title="Reaccionar">${paletteOpen ? "✕" : "😊"}</button>` +
@@ -2897,11 +2908,13 @@ const normIdentity = (v) => String(v || "")
   .trim().toLowerCase().replace(/\s+/g, " ");
 // Procesa filas de la nube (leaderboard + users con puntos, cuando el
 // admin puede leerlos): sin duplicados, sin mezclar cuentas y orden
-// estricto mayor→menor. Se colapsa solo la MISMA identidad: mismo uid,
-// misma cuenta Google (emailHash), uids anónimos conocidos del mismo
-// invitado, o mismo guestName entre invitados (uids anónimos viejos).
-// Dos cuentas distintas con el mismo nombre visible NO se fusionan ni se
-// ocultan: son personas distintas.
+// estricto mayor→menor. Se colapsa la MISMA identidad: mismo uid, misma
+// cuenta Google (emailHash), uids anónimos conocidos del mismo invitado,
+// mismo guestName entre invitados (uids anónimos viejos), o mismo nombre
+// normalizado CON la misma foto (la misma persona con dos filas/cuentas,
+// p. ej. dmtavis 23805 y 14061: queda la marca mayor y reacciones
+// unidas). Tocayos con foto distinta NO se fusionan: son personas
+// distintas, y sin foto en alguna fila tampoco (no hay cómo saberlo).
 function applyLeaderboardRows(fetched, { paint = true } = {}) {
   const localRow = localTopRow();
   let rows = (fetched || [])
@@ -2916,11 +2929,28 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
     return !!ga && ga === gb &&
       a.accountType !== "google" && b.accountType !== "google";
   };
+  const photoIdentity = (v) => {
+    const photo = String(v || "").trim();
+    if (!photo) return "";
+    if (photo.startsWith("data:")) return photo; // imagen subida: exacta
+    // URL: sin query/hash ni sufijo de tamaño de Google (=s96-c etc.),
+    // para que la misma foto en otro tamaño siga siendo la misma.
+    return photo.split(/[?#]/)[0].replace(/=s\d+(-[a-z]+)?$/i, "").toLowerCase();
+  };
+  const namesOf = (r) => new Set([r.name, r.displayName, r.guestName]
+    .map(normIdentity).filter(Boolean));
+  const sameNameAndPhoto = (a, b) => {
+    const pa = photoIdentity(a.photo), pb = photoIdentity(b.photo);
+    if (!pa || pa !== pb) return false;
+    const namesB = namesOf(b);
+    return [...namesOf(a)].some((n) => namesB.has(n));
+  };
   const sameIdentity = (a, b) =>
     (a.uid && b.uid && a.uid === b.uid) ||
     (a.emailHash && b.emailHash && a.emailHash === b.emailHash) ||
     (known.has(a.uid) && known.has(b.uid)) ||
-    sameGuest(a, b);
+    sameGuest(a, b) ||
+    sameNameAndPhoto(a, b);
   const deduped = [];
   for (const r of rows) {
     r.best = Number(r.best) || 0;
@@ -4377,7 +4407,7 @@ const MANUAL_GENERAL = [
     win:"❤️ Apoyo: gratis, cada 10 corazones +8🪙 y +2s. ⏳ +3s por 20🪙. ⏭️ Saltar 15🪙: pasa el reto sin perder vida.",
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu cuenta se registra en la nube en cuanto entras (aunque aún no juegues) y tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
-    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos; si ese jugador está activo ahora verás un punto verde «activo» junto a su nombre, o «jugando» si está en partida. Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
+    win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre, las reacciones que le han puesto y sus puntos; si ese jugador está activo ahora verás solo un punto verde chico junto a su nombre (pulsante si está jugando) y las reacciones van en chips mini de emoji y foto, con los nombres al tocarlos. Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y reacciones) y ciérralo con la ✕ o tocando su fila otra vez.",
     controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso. Con 😊 reaccionas a cualquier jugador del top (una reacción por usuario, la tuya en dorado; toca la misma otra vez para quitarla)." },
   { icon:"💬", name:"Comentarios y reacciones", how:"Cada jugador tiene sus comentarios dentro de su perfil en el 🌎 Top global (toca su fila; en PC también con clic derecho): se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Verás «⏳ Guardado, subiendo…» y luego «✅ Publicado»; si falla la conexión, el texto queda guardado en este dispositivo y se reintenta solo sin duplicarse. Borra tu propio comentario con 🗑️ cuando quieras.",
