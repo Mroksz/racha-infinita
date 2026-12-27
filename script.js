@@ -156,6 +156,7 @@ const S = {
   likes: 0, sound: store.get("sound", true),
   best: progressGet("best", 0), bestStreak: progressGet("bestStreak", 0),
   bestLevel: progressGet("bestLevel", 1), games: progressGet("games", 0),
+  mode: "normal", rushBest: progressGet("rushBest", 0), rushLeft: 60, rushTimer: 0,
   deadline: 0, duration: 0, raf: 0, cleanup: null, lastType: "", locked: true, bestAtStart: 0,
   // Máquina de fases para el watchdog: idle | round | transition | over.
   phase: "idle", phaseAt: Date.now(), transitionSeq: 0, advanceTimer: 0, advanceToOver: false
@@ -166,7 +167,7 @@ function saveProgress(touch = false) {
   if (access === "choose") return;
   progressSet("coins", S.coins); progressSet("best", S.best);
   progressSet("bestStreak", S.bestStreak); progressSet("bestLevel", S.bestLevel);
-  progressSet("games", S.games);
+  progressSet("games", S.games); progressSet("rushBest", S.rushBest);
   if (touch) progressSet("updatedAt", Date.now());
 }
 function touchProgress() {
@@ -175,7 +176,7 @@ function touchProgress() {
   progressSet("lastPlayed", Date.now());
 }
 function progressSnapshot() {
-  return { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel,
+  return { coins:S.coins, best:S.best, bestStreak:S.bestStreak, bestLevel:S.bestLevel, rushBest:S.rushBest,
     games:S.games, lastPlayed:store.get(pkey("lastPlayed"), null),
     updatedAt:store.get(pkey("updatedAt"), 0) || 0, history:loadHistory() };
 }
@@ -187,6 +188,7 @@ function mergeCloudProgress(cloud) {
   S.bestStreak = Math.max(S.bestStreak, Number(cloud.bestStreak) || 0);
   S.bestLevel = Math.max(S.bestLevel, Number(cloud.bestLevel) || 1);
   S.games = Math.max(S.games, Number(cloud.games) || 0);
+  S.rushBest = Math.max(S.rushBest, Number(cloud.rushBest) || 0);
   // Monedas: manda la copia más reciente (así gastar monedas no “revive” saldo viejo).
   if (cloudUpdated > localUpdated && cloud.coins != null) S.coins = Number(cloud.coins) || 0;
   const last = Math.max(store.get(pkey("lastPlayed"), 0) || 0, Number(cloud.lastPlayed) || 0);
@@ -271,6 +273,7 @@ function loadProgress() {
   S.coins = progressGet("coins", 0); S.best = progressGet("best", 0);
   S.bestStreak = progressGet("bestStreak", 0);
   S.bestLevel = progressGet("bestLevel", 1); S.games = progressGet("games", 0);
+  S.rushBest = progressGet("rushBest", 0);
 }
 
 /* ---------- Sonido (WebAudio, sin archivos) ---------- */
@@ -342,10 +345,12 @@ function animateScore() {
 function hud() {
   if (!S.playing) { shownScore = S.score; $("score").textContent = S.score; }
   $("coins").textContent = S.coins;
-  $("hearts").textContent = "❤️".repeat(Math.max(0, S.lives)) + "🖤".repeat(Math.max(0, 3 - S.lives));
+  $("hearts").textContent = S.mode === "rush" && S.playing
+    ? "⏱️ " + Math.max(0, Math.ceil(S.rushLeft)) + "s"
+    : "❤️".repeat(Math.max(0, S.lives)) + "🖤".repeat(Math.max(0, 3 - S.lives));
   $("level").textContent = S.level;
   $("streak").textContent = S.streak;
-  $("best").textContent = Math.max(S.best, S.score);
+  $("best").textContent = S.mode === "rush" ? Math.max(S.rushBest, S.score) : Math.max(S.best, S.score);
   $("xpFill").style.width = (S.xp % 5) * 20 + "%";
   $("comboLabel").textContent = "Combo x" + combo();
   $("roundLabel").textContent = "Reto " + S.round;
@@ -433,17 +438,18 @@ function scheduleAdvance(ms, toGameOver) {
 function advanceNow(seq = S.transitionSeq) {
   if (seq !== S.transitionSeq || S.phase !== "transition") return;
   S.transitionSeq++; clearTimeout(S.advanceTimer);
-  if (S.lives <= 0) gameOver(); else nextRound(); // manda vidas, no una bandera vieja
+  if (S.mode !== "rush" && S.lives <= 0) gameOver(); else nextRound();
 }
 function win(points = 100) {
   if (S.locked || S.paused || !S.playing) return; S.locked = true;
   setPhase("transition");
   cancelAnimationFrame(S.raf); cleanup();
-  scheduleAdvance(620, false);
+  scheduleAdvance(S.mode === "rush" ? 380 : 620, false);
   safeCall(() => {
     const gained = Math.round((points + timeLeftFrac() * 60) * combo());
     S.score += gained; S.streak++; S.bestStreakRun = Math.max(S.bestStreakRun, S.streak);
-    if (S.score > S.best) { S.best = S.score; progressSet("best", S.best); }
+    if (S.mode === "rush") { if (S.score > S.rushBest) { S.rushBest = S.score; progressSet("rushBest", S.rushBest); } }
+    else if (S.score > S.best) { S.best = S.score; progressSet("best", S.best); }
     S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun); progressSet("bestStreak", S.bestStreak);
     animateScore();
     S.xp++;
@@ -460,7 +466,7 @@ function win(points = 100) {
         4:"⚖️ ¡Comparar expresiones y lógica doble!",5:"🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
         6:"💀 Cuadrículas 4×4 y sumas más grandes",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
       delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
-      if (S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
+      if (S.mode !== "rush" && S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
     }
     touchProgress(); scheduleCloudSync();
   });
@@ -470,9 +476,11 @@ function fail(msg) {
   if (S.paused || S.locked || !S.playing) return; S.locked = true;
   setPhase("transition");
   cancelAnimationFrame(S.raf); cleanup();
-  S.lives--; S.streak = 0;
+  if (S.mode !== "rush") S.lives--;
+  S.streak = 0;
   // Última vida o no: el avance queda programado antes que todo lo demás.
-  scheduleAdvance(850, S.lives <= 0);
+  // En Contrarreloj no hay vidas: el fallo solo corta el combo.
+  scheduleAdvance(S.mode === "rush" ? 500 : 850, S.mode !== "rush" && S.lives <= 0);
   safeCall(() => {
     $("card").classList.add("bad");
     const fb = $("feedback"); fb.className = "feedback no"; fb.textContent = msg;
@@ -1502,6 +1510,8 @@ function renderStart() {
     ? "<ol>" + list.slice(0, 5).map((g) => `<li><b>${g.score} pts</b> · 🔥${g.streak} · Nv. ${g.level} · ${g.date}</li>`).join("") + "</ol>"
     : '<p class="empty">Todavía no hay partidas guardadas.</p>');
   $("records").innerHTML = recordsHtml();
+  $("rushBest").textContent = S.rushBest > 0
+    ? `⚡ Tu mejor contrarreloj: ${S.rushBest} pts` : "⚡ 60 segundos, sin vidas: ¿cuántos puntos sacas?";
   const lp = store.get(pkey("lastPlayed"), null);
   const lpTxt = lp ? new Date(lp).toLocaleString("es-MX", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" }) : "Todavía no juegas";
   $("profileStats").innerHTML =
@@ -1518,49 +1528,72 @@ function recordsHtml() {
   return `<span>Récord<b>${S.best}</b></span><span>Mejor racha<b>🔥 ${S.bestStreak}</b></span>
           <span>Nivel máx.<b>${S.bestLevel}</b></span><span>Partidas<b>${S.games}</b></span>`;
 }
-function startGame() {
+function startGame(mode = "normal") {
   if (access === "choose") { toast("👆 Primero inicia sesión o entra como invitado"); return; }
   cleanup(); cancelAnimationFrame(S.raf);
   clearTimeout(S.advanceTimer); S.transitionSeq++;
   Object.assign(S, { playing: true, paused: false, score: 0, lives: 3, streak: 0,
-    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, lastType: "", locked: true });
-  S.bestAtStart = S.best;
+    bestStreakRun: 0, level: 1, xp: 0, round: 0, likes: 0, lastType: "", locked: true,
+    mode: mode === "rush" ? "rush" : "normal", rushLeft: 60 });
+  S.bestAtStart = S.mode === "rush" ? S.rushBest : S.best;
+  clearInterval(S.rushTimer);
+  if (S.mode === "rush") {
+    // Cuenta atrás global de 60s; la pausa la congela igual que el reto.
+    let lastTick = performance.now();
+    S.rushTimer = setInterval(() => {
+      const now = performance.now();
+      if (!S.playing || S.mode !== "rush") { clearInterval(S.rushTimer); return; }
+      if (!S.paused) {
+        S.rushLeft -= (now - lastTick) / 1000;
+        if (S.rushLeft <= 0) { S.rushLeft = 0; clearInterval(S.rushTimer); gameOver(); return; }
+        safeCall(hud);
+      }
+      lastTick = now;
+    }, 200);
+  }
   S.games++; progressSet("games", S.games); touchProgress();
   safeCall(() => syncLeaderboard({ render:false }));
   shownScore = 0; unlockAudio(); sfx.good();
   updatePresenceNow(); // playing=true en cuanto empieza la partida
   $("overlay").classList.add("hidden");
   $("pauseBtn").textContent = "⏸️"; $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
-  safeCall(hud); toast("🔥 ¡Mantén la racha!");
+  safeCall(hud); toast(S.mode === "rush" ? "⚡ ¡60 segundos, sin vidas!" : "🔥 ¡Mantén la racha!");
   nextRound();
 }
 function showGameOverOverlay() {
-  const isRecord = S.score > S.bestAtStart && S.score > 0; // S.best ya sube en vivo
-  $("overlayTitle").textContent = isRecord ? "🏆 ¡Nuevo récord!" : "💀 Fin de la racha";
+  const isRecord = S.score > S.bestAtStart && S.score > 0; // la marca ya sube en vivo
+  const rush = S.mode === "rush";
+  $("overlayTitle").textContent = rush
+    ? (isRecord ? "⚡ ¡Nuevo récord contrarreloj!" : "⚡ ¡Tiempo!")
+    : (isRecord ? "🏆 ¡Nuevo récord!" : "💀 Fin de la racha");
   $("overlayText").innerHTML =
     `Hiciste <b>${S.score} puntos</b> · racha de 🔥${S.bestStreakRun} · nivel ${S.level} · ${S.round} retos.` +
-    (isRecord ? "<br>¡Tu mejor marca hasta ahora!" : `<br>Tu récord es ${Math.max(S.best, S.score)}. ¿Otra vez?`);
+    (isRecord ? "<br>¡Tu mejor marca hasta ahora!"
+      : `<br>Tu récord${rush ? " contrarreloj" : ""} es ${Math.max(rush ? S.rushBest : S.best, S.score)}. ¿Otra vez?`);
   safeCall(() => showPanel("home")); // «Otra vez» siempre a la vista
   $("startBtn").textContent = "🔁 Otra vez";
   $("startBtn").disabled = access === "choose";
+  $("rushBtn").disabled = access === "choose";
   $("overlay").classList.remove("hidden");
 }
 function gameOver() {
   if (S.phase === "over" && !S.playing) { showGameOverOverlay(); return; }
   S.playing = false; S.paused = false; S.locked = true; setPhase("over");
+  clearInterval(S.rushTimer);
   updatePresenceNow(); // playing=false: queda activo en menú
   S.transitionSeq++; clearTimeout(S.advanceTimer);
   $("pauseOverlay").classList.add("hidden"); document.body.classList.remove("paused");
   $("pauseBtn").textContent = "⏸️";
   cleanup(); cancelAnimationFrame(S.raf);
-  S.best = Math.max(S.best, S.score);
+  if (S.mode === "rush") S.rushBest = Math.max(S.rushBest, S.score);
+  else S.best = Math.max(S.best, S.score);
   S.bestStreak = Math.max(S.bestStreak, S.bestStreakRun);
   S.bestLevel = Math.max(S.bestLevel, S.level);
   // Overlay PRIMERO: guardar/renderizar/sincronizar jamás debe impedir
   // que aparezca el fin de partida con su botón «Otra vez».
   showGameOverOverlay();
   safeCall(() => { saveProgress(true); progressSet("lastPlayed", Date.now()); });
-  safeCall(() => saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level,
+  safeCall(() => saveHistory({ score: S.score, streak: S.bestStreakRun, level: S.level, mode: S.mode,
     date: new Date().toLocaleDateString("es-MX", { day: "numeric", month: "short" }) }));
   safeCall(() => { sfx.over(); buzz([120, 60, 200]); });
   safeCall(renderStart);
@@ -1613,11 +1646,12 @@ function setPaused(paused) {
 }
 $("pauseBtn").addEventListener("click", () => setPaused(!S.paused));
 $("resumeBtn").addEventListener("click", () => setPaused(false));
-$("startBtn").addEventListener("click", startGame);
+$("startBtn").addEventListener("click", () => startGame(S.mode));
+$("rushBtn").addEventListener("click", () => startGame("rush"));
 document.addEventListener("keydown", (e) => {
   if (isTyping(e)) return; // escribir tu nombre no debe arrancar el juego ni pausar
   if (!S.playing && access !== "choose" && (e.code === "Space" || e.code === "Enter") &&
-      !$("overlay").classList.contains("hidden")) { e.preventDefault(); startGame(); }
+      !$("overlay").classList.contains("hidden")) { e.preventDefault(); startGame(S.mode); }
   if (e.key.toLowerCase() === "p") { setPaused(!S.paused); return; }
   if (S.paused) return;
 });
@@ -1649,6 +1683,7 @@ function renderAuth() {
   $("authProfile").classList.toggle("hidden", access !== "google");
   $("authGuest").classList.toggle("hidden", access !== "guest");
   $("startBtn").disabled = access === "choose";
+  $("rushBtn").disabled = access === "choose";
   $("startBtn").textContent = access === "choose" ? "Elige cómo entrar 👆"
     : ($("startBtn").textContent.includes("Otra vez") ? "🔁 Otra vez" : "▶ Jugar");
   const photoUrl = access === "choose" ? "" : profilePhotoUrl();
@@ -2939,18 +2974,34 @@ function applyLeaderboardRows(fetched, { paint = true } = {}) {
   };
   const namesOf = (r) => new Set([r.name, r.displayName, r.guestName]
     .map(normIdentity).filter(Boolean));
-  const sameNameAndPhoto = (a, b) => {
-    const pa = photoIdentity(a.photo), pb = photoIdentity(b.photo);
-    if (!pa || pa !== pb) return false;
+  const sameName = (a, b) => {
     const namesB = namesOf(b);
     return [...namesOf(a)].some((n) => namesB.has(n));
+  };
+  const sameNameAndPhoto = (a, b) => {
+    const pa = photoIdentity(a.photo), pb = photoIdentity(b.photo);
+    return !!pa && pa === pb && sameName(a, b);
+  };
+  // Misma persona que jugó como invitado y luego entró con Google (o al
+  // revés): mismo nombre exacto, una fila guest y otra google. Es el
+  // caso real de dmtavis (23805 google con banner + 14061 guest sin
+  // banner, fotos distintas porque cambió su avatar): foto/banner no
+  // sirven para unirlas. Dos cuentas Google tocayas o dos invitados
+  // tocayos NO se fusionan por esta vía.
+  const sameNameGuestGoogle = (a, b) => sameName(a, b) &&
+    ((a.accountType === "guest" && b.accountType === "google") ||
+     (a.accountType === "google" && b.accountType === "guest"));
+  const sameNameAndBanner = (a, b) => {
+    const ba = photoIdentity(a.banner), bb = photoIdentity(b.banner);
+    return !!ba && ba === bb && sameName(a, b);
   };
   const sameIdentity = (a, b) =>
     (a.uid && b.uid && a.uid === b.uid) ||
     (a.emailHash && b.emailHash && a.emailHash === b.emailHash) ||
     (known.has(a.uid) && known.has(b.uid)) ||
     sameGuest(a, b) ||
-    sameNameAndPhoto(a, b);
+    sameNameAndPhoto(a, b) || sameNameAndBanner(a, b) ||
+    sameNameGuestGoogle(a, b);
   const deduped = [];
   for (const r of rows) {
     r.best = Number(r.best) || 0;
@@ -4397,6 +4448,9 @@ $("adminRefresh").addEventListener("click", () => renderAdmin(true));
 
 /* ---------- Manual de juegos ---------- */
 const MANUAL_GENERAL = [
+  { icon:"⚡", name:"Contrarreloj 60s", how:"Modo nuevo en Inicio: 60 segundos de retos seguidos, sin vidas. Fallar solo corta tu combo; el reloj global manda y se ve arriba ⏱️.",
+    win:"Sumas puntos por acierto con combo (x1 a x5). Al acabarse el tiempo ves tu resultado y tu mejor marca contrarreloj queda guardada en tu cuenta, separada del récord normal.",
+    controls:"Botón «⚡ Contrarreloj 60s» en Inicio. Móvil y PC igual que el modo normal; la pausa congela también la cuenta atrás." },
   { icon:"🎯", name:"Objetivo y vidas", how:"Sobrevive al feed infinito de retos cortos. Empiezas con 3 vidas: cada error o tiempo agotado te quita una. Cada 3 niveles recuperas una vida si te falta.",
     win:"Ganas puntos por reto + bonus por rapidez, multiplicados por tu combo. Al perder las 3 vidas termina la partida y tu récord queda guardado en tu cuenta.",
     controls:"Móvil: toca y desliza. PC: ratón, Espacio/Enter para empezar, P para pausa, 1–4 para opciones, WASD y flechas." },

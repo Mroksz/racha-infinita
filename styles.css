@@ -925,16 +925,17 @@ body.pc .big-number{font-size:min(3rem,7vh)}
   color:#bbf7d0;font-size:.76rem;font-weight:900;white-space:nowrap}
 .admin-active-empty{margin:8px 0 0;color:rgba(255,255,255,.62);font-size:.88rem}
 
-/* ---------- Anti-caché 20261226-22: Top minimalista ----------
-   Banner sutil con velo oscuro fuerte, actividad = solo punto verde
-   chico (pulsante si juega), reacciones en chips mini de una línea
-   sin bordes dorados gruesos. Nombre y puntos mandan. */
+/* ---------- Anti-caché 20261226-23: banner claro, estilo minimalista ----------
+   El banner se ve claro como antes (imagen visible, sin atenuar a
+   negro); el velo oscuro va solo detrás del texto (bordes izquierdo
+   y derecho) para leer nombre y puntos. Actividad = punto verde
+   chico, reacciones mini. */
 .top-list li.top-row.has-banner{background:#14141f}
-.top-list li.top-row .top-banner-bg img{opacity:.3;
-  filter:saturate(.7) brightness(.8)}
+.top-list li.top-row .top-banner-bg img{opacity:1;filter:none}
 .top-banner-bg::after{background:
-  linear-gradient(90deg,rgba(11,10,22,.9),rgba(11,10,22,.78) 55%,rgba(11,10,22,.88))}
-.top-row-main{text-shadow:0 1px 4px rgba(0,0,0,.55)}
+  linear-gradient(90deg,rgba(11,10,22,.62),rgba(11,10,22,.18) 38%,
+    rgba(11,10,22,.08) 62%,rgba(11,10,22,.55))}
+.top-row-main{text-shadow:0 1px 5px rgba(0,0,0,.75),0 0 2px rgba(0,0,0,.6)}
 .top-row.me{border-color:rgba(251,191,36,.35)}
 .top-row.selected{box-shadow:none;border-color:rgba(251,191,36,.55)}
 /* Actividad: punto solo, sin badge de texto */
@@ -990,3 +991,8 @@ body.pc .big-number{font-size:min(3rem,7vh)}
 /* Al expandir un chip para ver nombres, la línea sí puede envolver */
 .top-reactions:has(.reaction-placed.expanded){flex-wrap:wrap;overflow:visible}
 .top-reactions .reaction-placed.expanded{flex:0 1 auto}
+
+/* ⚡ Contrarreloj 60s */
+.rush-btn{background:linear-gradient(90deg,#f59e0b,#ef4444)!important;
+  box-shadow:0 16px 38px rgba(245,158,11,.35)!important;margin-top:10px!important}
+.rush-best{margin:8px 0 0;text-align:center;color:var(--muted);font-size:.88rem;font-weight:700}
