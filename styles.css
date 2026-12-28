@@ -555,7 +555,7 @@ body.pc .seq{font-size:min(3.2rem,7vh)}
 .player-banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .player-card:has(.player-banner) .player-close{z-index:2;background:rgba(0,0,0,.55)}
 
-/* ---------- Comentarios y reacciones del Top global ---------- */
+/* ---------- Comentarios por jugador ---------- */
 .comments-box{margin-top:20px;text-align:left}
 .comments-box h3{margin:0 0 10px;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.6)}
 .comment-composer{display:flex;gap:10px;align-items:flex-start}
@@ -582,25 +582,9 @@ body.pc .seq{font-size:min(3.2rem,7vh)}
 .comment-delete{margin-left:auto;border:0;background:transparent;cursor:pointer;font-size:.95rem;padding:2px 4px;border-radius:8px}
 .comment-delete:active{transform:scale(.9)}
 .comment-text{margin:4px 0 8px;color:rgba(255,255,255,.92);font-size:.94rem;line-height:1.45;white-space:pre-wrap;word-break:break-word}
-/* Reacciones puestas: solo emoji + foto/nombre de quien las puso.
-   La paleta completa se abre con «😊 Reaccionar». */
-.reaction-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:2px 1px 4px}
-.sheet .reaction-row,.sheet .reaction-row *{touch-action:pan-y}
-.reaction-placed{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);border-radius:999px;padding:3px 9px 3px 7px;font-size:.95rem;line-height:1.2}
-.reaction-placed.mine{border-color:var(--gold);background:rgba(251,191,36,.22);box-shadow:0 0 0 1px rgba(251,191,36,.45)}
-.reaction-person{display:inline-flex;align-items:center;gap:4px;font-size:.78rem;font-weight:700;color:rgba(255,255,255,.92)}
-.reaction-person .avatar-wrap,.reaction-person .avatar-fallback{width:20px!important;height:20px!important;min-width:20px;font-size:.68rem}
-.reaction-person-name{max-width:min(150px,52vw);white-space:normal;overflow-wrap:anywhere;line-height:1.15}
-.reaction-add{border:1px dashed rgba(255,255,255,.35);background:transparent;color:var(--muted);border-radius:999px;padding:4px 10px;font:inherit;font-size:.82rem;font-weight:800;cursor:pointer}
-.reaction-add:active{transform:scale(.95)}
-.reaction-palette{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;padding:8px;border:1px solid rgba(255,255,255,.14);border-radius:16px;background:rgba(255,255,255,.05)}
-.reaction-btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#fff;border-radius:999px;padding:4px 8px;font-size:1.05rem;line-height:1.2;cursor:pointer}
-.reaction-btn:active{transform:scale(.92)}
-.reaction-btn.mine{border-color:var(--gold);background:rgba(251,191,36,.22);box-shadow:0 0 0 1px rgba(251,191,36,.45)}
 @media(max-width:420px){
   .profile-banner{height:96px}
   .player-banner{height:84px}
-  .reaction-btn{padding:4px 7px;font-size:.9rem}
 }
 
 /* 🎯 Suma exacta: fichas numeradas tocables (móvil y PC, sin traslapes) */
@@ -657,9 +641,8 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 #authGuest>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---------- Top global: filas compactas de una sola línea ----------
-   Como la tabla anterior: medalla/número, avatar, nombre, reacciones
-   puestas chicas, puntos y 😊 chico. Banner de fondo bien recortado
-   (cover, sin deformar ni ovalar) con degradado oscuro para leer.
+   Medalla/número, avatar, nombre, punto de actividad y puntos.
+   Banner de fondo bien recortado (cover, sin deformar ni ovalar).
    Sin botón «Ver perfil»: clic derecho en PC / toque o clic abre el
    perfil; la info completa y sus comentarios viven en la tarjeta. */
 .top-hint{display:block;margin-top:2px;font-size:.78rem;font-weight:600;color:var(--muted)}
@@ -673,7 +656,7 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
   object-fit:cover;object-position:center;border-radius:0!important;flex:none}
 .top-banner-bg::after{content:"";position:absolute;inset:0;
   background:linear-gradient(90deg,rgba(10,8,24,.72),rgba(10,8,24,.38) 55%,rgba(10,8,24,.62))}
-.top-row-main,.top-row .player-palette{position:relative;z-index:1}
+.top-row-main{position:relative;z-index:1}
 .top-row-main{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;
   padding:10px 12px;min-height:60px;text-shadow:0 1px 6px rgba(0,0,0,.65)}
 .top-row-main em{flex:none;width:38px;min-width:38px;text-align:center}
@@ -681,35 +664,18 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
 .top-row.me{border-color:rgba(251,191,36,.65)}
 .top-row.me .top-name{color:#fde68a}
 .top-row.selected{border-color:var(--gold);box-shadow:0 0 0 1px rgba(251,191,36,.5)}
-.top-reactions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;flex:0 1 auto;min-width:0;max-width:48%;overflow:visible}
-.top-reactions .reaction-placed{flex-wrap:wrap;gap:4px;padding:3px 9px 3px 7px;
-  font-size:.98rem;background:rgba(10,8,24,.55);backdrop-filter:blur(3px)}
-.top-reactions .reaction-person{font-size:.76rem;gap:3px}
-.top-reactions .reaction-person-name{max-width:110px}
-.top-reactions .reaction-person .avatar-wrap,
-.top-reactions .reaction-person .avatar-fallback{width:21px!important;height:21px!important;min-width:21px;font-size:.68rem}
-.reaction-more{font-size:.8rem;font-weight:900;color:rgba(255,255,255,.85)}
 .top-row-main b{flex:none;margin-left:0}
-.top-react-btn{flex:none;width:37px;height:37px;font-size:1.12rem;line-height:1;
-  border:1px solid rgba(255,255,255,.35);background:rgba(10,8,24,.55);color:#fff;
-  border-radius:999px;cursor:pointer;font-family:inherit;font-weight:900;backdrop-filter:blur(3px)}
-.top-react-btn:active{transform:scale(.95)}
-.top-react-btn:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-.top-row .player-palette{margin:0 12px 10px;background:rgba(10,8,24,.62);backdrop-filter:blur(4px)}
 .sheet .top-row,.sheet .top-row *{touch-action:pan-y}
-/* Reacciones y comentarios dentro del perfil del jugador */
-.player-reactions{margin-top:14px;text-align:left}
-.player-reactions h4,.player-comments h3{margin:0 0 8px;font-size:.8rem;
+/* Comentarios dentro del perfil del jugador */
+.player-comments h3{margin:0 0 8px;font-size:.8rem;
   letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.6)}
-.player-reactions-empty{color:rgba(255,255,255,.55);font-size:.9rem}
 .player-comments{margin-top:18px}
 .player-comments .comment{background:rgba(255,255,255,.05)}
-/* Móvil: el nombre manda y se ve completo. Avatar/puntos/😊 compactos
-   en la primera línea y las reacciones puestas en una segunda línea
-   chica, con chips completos (nunca cortados). En PC sigue una línea. */
+/* Móvil: el nombre manda y se ve completo, con avatar y puntos
+   compactos en una sola línea. En PC sigue una línea. */
 @media(max-width:560px){
   body:not(.pc) .top-row-main{display:grid;
-    grid-template-columns:26px 32px minmax(0,1fr) auto 32px;
+    grid-template-columns:26px 32px minmax(0,1fr) auto;
     column-gap:7px;row-gap:0;align-items:center;
     padding:8px 10px;min-height:54px}
   body:not(.pc) .top-row-main em{grid-column:1;grid-row:1;width:26px;min-width:26px;font-size:1rem}
@@ -720,19 +686,6 @@ body.pc .profile-actions .mini-btn{flex:0 1 auto;padding:8px 18px}
     font-size:.96rem;line-height:1.15;white-space:normal;overflow:visible;
     text-overflow:clip;overflow-wrap:anywhere}
   body:not(.pc) .top-row-main b{grid-column:4;grid-row:1;font-size:.9rem;white-space:nowrap}
-  body:not(.pc) .top-react-btn{grid-column:5;grid-row:1;width:32px;height:32px;font-size:1rem}
-  body:not(.pc) .top-reactions{grid-column:3/-1;grid-row:2;
-    display:flex;flex-wrap:wrap;align-items:center;gap:4px;
-    max-width:none;min-width:0;overflow:visible;margin-top:5px}
-  body:not(.pc) .top-reactions{justify-content:flex-start}
-  body:not(.pc) .top-reactions .reaction-placed{flex:0 1 auto;flex-wrap:wrap;
-    padding:2px 8px 2px 6px;font-size:.92rem;white-space:normal;max-width:100%}
-  body:not(.pc) .top-reactions .reaction-person{font-size:.74rem}
-  body:not(.pc) .top-reactions .reaction-person-name{max-width:min(150px,55vw)}
-  body:not(.pc) .top-reactions .reaction-person .avatar-wrap,
-  body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
-    width:19px!important;height:19px!important;min-width:19px}
-  body:not(.pc) .top-row .player-palette{margin:0 10px 10px}
 }
 body.pc .top-row-main{padding:10px 14px}
 
@@ -742,14 +695,12 @@ body.pc .top-row-main{padding:10px 14px}
 .comment .avatar-wrap,.comment>.avatar-fallback,
 .comment-composer .avatar-wrap,.comment-composer .avatar-fallback,
 .admin-row .avatar-wrap,.admin-row .avatar-fallback,
-.player-head .avatar-wrap,.reaction-person .avatar-wrap,
-.reaction-person .avatar-fallback{
+.player-head .avatar-wrap,.player-head .avatar-fallback{
   flex:0 0 auto!important;flex-shrink:0!important;align-self:center;
   aspect-ratio:1/1!important;border-radius:50%!important;
   overflow:hidden;box-sizing:border-box}
 .avatar-wrap img,.top-list .avatar-wrap img,.player-head .avatar-wrap img,
-.admin-row .avatar-wrap img,.comment .avatar-wrap img,
-.reaction-person .avatar-wrap img{
+.admin-row .avatar-wrap img,.comment .avatar-wrap img{
   width:100%!important;height:100%!important;max-width:100%;max-height:100%;
   min-width:0!important;min-height:0!important;aspect-ratio:1/1;
   object-fit:cover!important;object-position:center;border-radius:50%!important;
@@ -757,16 +708,10 @@ body.pc .top-row-main{padding:10px 14px}
 .avatar-fallback{display:grid!important;place-items:center;line-height:1}
 .top-row-main>.avatar-wrap,.top-row-main>.avatar-fallback{
   width:42px!important;height:42px!important;min-width:42px;max-width:42px;max-height:42px}
-.top-reactions .reaction-person .avatar-wrap,
-.top-reactions .reaction-person .avatar-fallback{
-  width:21px!important;height:21px!important;min-width:21px;max-width:21px;max-height:21px}
 @media(max-width:560px){
   body:not(.pc) .top-row-main>.avatar-wrap,
   body:not(.pc) .top-row-main>.avatar-fallback{
     width:36px!important;height:36px!important;min-width:36px;max-width:36px;max-height:36px}
-  body:not(.pc) .top-reactions .reaction-person .avatar-wrap,
-  body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
-    width:20px!important;height:20px!important;min-width:20px;max-width:20px;max-height:20px}
 }
 
 /* Foto completa: sin silueta cuando hay foto */
@@ -779,8 +724,7 @@ body.pc .top-row-main{padding:10px 14px}
    1) ↻ Actualizar: gira solo el icono (suave) y pulsa al terminar.
    2) HUD: pausa alineada a la derecha con los demás controles,
       sin quedar en la mitad ni encimar puntos/vidas.
-   3) Reacciones minimalistas: chips chicos en una línea que envuelve;
-      muchas se agrupan con fotos apiladas + contador. */
+   */
 .refresh-btn{display:inline-flex;align-items:center;gap:7px;flex:none}
 .refresh-icon{display:inline-block;font-size:1.05rem;line-height:1;transform-origin:center}
 .refresh-btn.is-loading .refresh-icon{animation:refreshIconSpin .75s cubic-bezier(.45,.05,.35,.95) infinite}
@@ -812,41 +756,6 @@ body.pc .top-row-main{padding:10px 14px}
   .hud-btns .icon-btn{width:30px;height:30px}
 }
 
-.reaction-row{gap:4px;padding:1px 0 3px}
-.reaction-placed{flex-wrap:nowrap;gap:3px;padding:2px 7px 2px 6px;
-  font-size:.86rem;line-height:1.15;max-width:100%}
-button.reaction-placed{font:inherit;color:inherit;cursor:pointer}
-.reaction-emoji{font-size:.92rem;line-height:1}
-.reaction-person{gap:3px;font-size:.72rem}
-.reaction-person .avatar-wrap,.reaction-person .avatar-fallback{
-  width:18px!important;height:18px!important;min-width:18px;max-width:18px;max-height:18px}
-.reaction-person-name{max-width:76px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.reaction-stack{display:inline-flex;align-items:center}
-.reaction-stack .reaction-person{margin-left:-6px}
-.reaction-stack .reaction-person:first-child{margin-left:0}
-.reaction-stack .avatar-wrap,.reaction-stack .avatar-fallback{
-  box-shadow:0 0 0 2px rgba(23,23,36,.9)}
-.reaction-count{font-size:.72rem;font-weight:900;color:rgba(255,255,255,.9)}
-.reaction-names{display:none;font-size:.72rem;font-weight:700;
-  color:rgba(255,255,255,.92);white-space:normal;overflow-wrap:anywhere}
-.reaction-placed.expanded{flex-wrap:wrap;border-radius:14px}
-.reaction-placed.expanded .reaction-names{display:inline}
-.top-reactions{gap:3px;max-width:52%}
-.top-reactions .reaction-placed{padding:2px 7px 2px 6px;font-size:.86rem}
-.top-reactions .reaction-person{font-size:.72rem}
-.top-reactions .reaction-person-name{max-width:64px}
-.top-reactions .reaction-person .avatar-wrap,
-.top-reactions .reaction-person .avatar-fallback{
-  width:18px!important;height:18px!important;min-width:18px;max-width:18px;max-height:18px}
-@media(max-width:560px){
-  body:not(.pc) .top-reactions{margin-top:4px;gap:3px}
-  body:not(.pc) .top-reactions .reaction-placed{padding:2px 7px 2px 6px;font-size:.84rem}
-  body:not(.pc) .top-reactions .reaction-person{font-size:.7rem}
-  body:not(.pc) .top-reactions .reaction-person-name{max-width:70px}
-  body:not(.pc) .top-reactions .reaction-person .avatar-wrap,
-  body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
-    width:17px!important;height:17px!important;min-width:17px;max-width:17px;max-height:17px}
-}
 @media(prefers-reduced-motion:reduce){
   .refresh-btn.is-loading .refresh-icon,.refresh-btn.just-refreshed{animation:none}
 }
@@ -929,7 +838,7 @@ body.pc .big-number{font-size:min(3rem,7vh)}
    El banner se ve claro como antes (imagen visible, sin atenuar a
    negro); el velo oscuro va solo detrás del texto (bordes izquierdo
    y derecho) para leer nombre y puntos. Actividad = punto verde
-   chico, reacciones mini. */
+   chico. */
 .top-list li.top-row.has-banner{background:#14141f}
 .top-list li.top-row .top-banner-bg img{opacity:1;filter:none}
 .top-banner-bg::after{background:
@@ -951,51 +860,7 @@ body.pc .big-number{font-size:min(3rem,7vh)}
   50%{box-shadow:0 0 0 5px rgba(74,222,128,.05)}}
 @media(prefers-reduced-motion:reduce){
   .presence-badge.playing .presence-dot{animation:none}}
-/* Reacciones mini: emoji + foto, una línea, borde fino; la tuya se
-   marca con un tinte dorado suave, sin anillo grueso */
-.reaction-placed{gap:3px;padding:1px 6px 1px 5px;font-size:.8rem;
-  border-color:rgba(255,255,255,.12);background:rgba(10,8,24,.45)}
-.reaction-placed.mine{border-color:rgba(251,191,36,.45);
-  background:rgba(251,191,36,.14);box-shadow:none}
-.reaction-emoji{font-size:.84rem}
-.reaction-person .avatar-wrap,.reaction-person .avatar-fallback{
-  width:16px!important;height:16px!important;min-width:16px;
-  max-width:16px;max-height:16px;font-size:.58rem}
-.reaction-stack .reaction-person{margin-left:-5px}
-.reaction-stack .reaction-person:first-child{margin-left:0}
-.reaction-stack .avatar-wrap,.reaction-stack .avatar-fallback{
-  box-shadow:0 0 0 1.5px rgba(20,20,31,.9)}
-.reaction-count{font-size:.68rem;color:rgba(255,255,255,.75)}
-.reaction-names{font-size:.68rem}
-.top-reactions{flex-wrap:nowrap;gap:3px;max-width:46%;overflow:hidden}
-.top-reactions .reaction-placed{flex:none;padding:1px 6px 1px 5px;
-  font-size:.8rem;backdrop-filter:none}
-.top-reactions .reaction-person .avatar-wrap,
-.top-reactions .reaction-person .avatar-fallback{
-  width:16px!important;height:16px!important;min-width:16px;
-  max-width:16px;max-height:16px}
-.top-react-btn{width:32px;height:32px;font-size:1rem;
-  border-color:rgba(255,255,255,.22);background:rgba(10,8,24,.45);
-  backdrop-filter:none}
-@media(max-width:560px){
-  body:not(.pc) .top-reactions{flex-wrap:nowrap;max-width:100%;
-    overflow:hidden;margin-top:3px}
-  body:not(.pc) .top-reactions .reaction-placed{flex:none;
-    padding:1px 6px 1px 5px;font-size:.78rem}
-  body:not(.pc) .top-reactions .reaction-person .avatar-wrap,
-  body:not(.pc) .top-reactions .reaction-person .avatar-fallback{
-    width:15px!important;height:15px!important;min-width:15px;
-    max-width:15px;max-height:15px}
-  body:not(.pc) .top-react-btn{width:30px;height:30px}
-}
-/* Al expandir un chip para ver nombres, la línea sí puede envolver */
-.top-reactions:has(.reaction-placed.expanded){flex-wrap:wrap;overflow:visible}
-.top-reactions .reaction-placed.expanded{flex:0 1 auto}
-
-/* ⚡ Contrarreloj 60s */
-.rush-btn{background:linear-gradient(90deg,#f59e0b,#ef4444)!important;
-  box-shadow:0 16px 38px rgba(245,158,11,.35)!important;margin-top:10px!important}
-.rush-best{margin:8px 0 0;text-align:center;color:var(--muted);font-size:.88rem;font-weight:700}
+.mode-best{margin:8px 0 0;text-align:center;color:var(--muted);font-size:.88rem;font-weight:700}
 
 /* 💀 Hardcore: botón, selector de tabla y filas minimalistas */
 .hardcore-btn{background:linear-gradient(90deg,#111827,#7f1d1d)!important;
