@@ -24,7 +24,7 @@ Tiene **top aparte**: en 🌎 Top global, el selector «🌎 General | 💀 Hard
 - Al perder una vida pasas solo al siguiente reto y al perder la última aparece el fin de partida con «🔁 Otra vez»: el avance se programa antes que cualquier efecto/sincronización y un watchdog recupera la partida si una transición, intro o temporizador se traba (la pausa real no cuenta como trabón).
 - Tu récord, mejor racha, nivel máximo, monedas, partidas e historial se guardan **por cuenta** en tu navegador (`localStorage`): tu cuenta de Google y el modo invitado tienen progresos separados.
 
-## Los 30 retos
+## Los 32 retos
 
 23 retos base, siempre disponibles:
 
@@ -54,7 +54,7 @@ Tiene **top aparte**: en 🌎 Top global, el selector «🌎 General | 💀 Hard
 | 🧩 Secuencia de colores | Mira la secuencia tipo Simon y repítela en orden (teclas 1–4) |
 | 🎯 Toca el centro | Un solo tiro al centro de la diana móvil (toque/clic o mira con WASD/flechas + Espacio) |
 
-7 retos cerebrales que se desbloquean por nivel (con más peso en la rotación a mayor nivel):
+9 retos cerebrales que se desbloquean por nivel (con más peso en la rotación a mayor nivel):
 
 | Reto | Nivel | Qué haces |
 |---|---|---|
@@ -65,6 +65,8 @@ Tiene **top aparte**: en 🌎 Top global, el selector «🌎 General | 💀 Hard
 | 🔀 Anagrama | 3+ | Ordena las letras revueltas tocándolas en orden |
 | ⚖️ ¿Cuál es mayor? | 4+ | Calcula dos expresiones y elige la mayor |
 | 🧠 Lógica | 4+ | Decide si dos afirmaciones unidas por Y/O son verdaderas o falsas |
+| 📈 ¿Qué sigue? | 3+ | Encuentra el patrón de la secuencia y elige el número que sigue |
+| 🏷️ Porcentaje rápido | 4+ | Calcula un porcentaje o cuánto pagas con descuento, sin calculadora |
 
 ## Cuentas y tabla global 🌎
 

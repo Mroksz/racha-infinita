@@ -529,8 +529,8 @@ function win(points = 100) {
     if (S.xp % 5 === 0) {
       S.level++; sfx.level();
       if (S.mode !== "hardcore") { S.bestLevel = Math.max(S.bestLevel, S.level); progressSet("bestLevel", S.bestLevel); }
-      const unlock = {2:"🧠 ¡Retos cerebrales: espejos y cadenas!",3:"🧩 ¡Memoria de posiciones y anagramas!",
-        4:"⚖️ ¡Comparar expresiones y lógica doble!",5: S.mode === "hardcore" ? "💀 Nivel 5… y sigue sin ventajas" : "🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
+      const unlock = {2:"🧠 ¡Retos cerebrales: espejos y cadenas!",3:"🧩 ¡Posiciones, anagramas y secuencias!",
+        4:"⚖️ ¡Comparar, lógica doble y porcentaje rápido!",5: S.mode === "hardcore" ? "💀 Nivel 5… y sigue sin ventajas" : "🎁 ¡Ventajas desbloqueadas: Apoyo, +3s y Saltar!",
         6:"💀 Cuadrículas 4×4 y sumas más grandes",8:"☠️ Modo bestia: casi sin tiempo"}[S.level];
       delay(() => toast(unlock || `⬆️ ¡Nivel ${S.level}! ⚡${baseTime().toFixed(1)}s por reto`), 350);
       if (S.mode === "normal" && S.level % 3 === 0 && S.lives < 3) { S.lives++; delay(() => toast("❤️ ¡Vida extra!"), 900); }
@@ -615,7 +615,7 @@ const TYPES = ["tap", "swipe", "color", "math", "odd", "timing", "memory", "hold
   "osu", "aim", "keys", "exactcolor", "bigcompare", "simon", "bullseye"];
 const BRAIN = [ // [tipo, nivel que lo desbloquea]
   ["mirror", 2], ["chain", 2], ["count", 2], ["gridmemory", 3],
-  ["anagram", 3], ["compare", 4], ["logic", 4]
+  ["anagram", 3], ["sequence", 3], ["compare", 4], ["logic", 4], ["percent", 4]
 ];
 function nextRound(retry = 0) {
   if (!S.playing) return;
@@ -641,7 +641,8 @@ function nextRound(retry = 0) {
        simon: gameSimon, bullseye: gameBullseye,
        mirror: gameMirror, chain: gameChain, count: gameCount,
        gridmemory: gameGridMemory, anagram: gameAnagram,
-       compare: gameCompare, logic: gameLogic })[type]();
+       compare: gameCompare, logic: gameLogic, sequence: gameSequence,
+       percent: gamePercent })[type]();
   } catch (e) {
     // Un reto que explota al construirse no traba la partida: otro reto,
     // y si todo falla, fin de partida con «Otra vez» en vez de congelarse.
@@ -1519,6 +1520,61 @@ function gameLogic() {
   startTimer(Math.max(baseTime() + 2, 5));
 }
 
+function gameSequence() {
+  // ¿Qué número sigue? El patrón se complica con el nivel: suma fija,
+  // multiplicación, saltos que crecen y alternancia +/− en niveles altos.
+  const kind = pick(S.level >= 6 ? ["add", "mul", "grow", "alt", "grow"]
+                                 : S.level >= 4 ? ["add", "mul", "grow"]
+                                 : ["add", "add", "mul"]);
+  let seq = [], ans = 0;
+  if (kind === "add") {
+    const start = 2 + rand(8 + S.level * 4), step = pick([2, 3, 4, 5, 6, 7, 9, 11]);
+    seq = [0, 1, 2, 3].map(i => start + step * i); ans = start + step * 4;
+  } else if (kind === "mul") {
+    const start = 2 + rand(6), factor = pick([2, 2, 3]);
+    seq = [0, 1, 2, 3].map(i => start * factor ** i); ans = start * factor ** 4;
+  } else if (kind === "grow") {
+    // Saltos que crecen: +2, +3, +4, +5…
+    let v = 1 + rand(9), jump = 2 + rand(3);
+    seq = [v];
+    for (let i = 0; i < 3; i++) { v += jump; seq.push(v); jump++; }
+    ans = v + jump;
+  } else {
+    // Alterna +a, −b, +a, −b… (a > b para que avance)
+    const a = 6 + rand(8), b = 2 + rand(4);
+    let v = 5 + rand(15); seq = [v];
+    for (let i = 0; i < 3; i++) { v += i % 2 === 0 ? a : -b; seq.push(v); }
+    ans = v - b; // el 5.º término sigue el −b (índices: +a,−b,+a,−b)
+  }
+  const area = setCard("📈 ¿QUÉ SIGUE?", `${seq.join(" · ")} · ?`,
+    "Encuentra el patrón… ¡y el número que sigue!");
+  area.innerHTML = `<div class="big-emoji">🧩</div>` + optGrid(numOptions(ans, Math.max(3, Math.round(ans * 0.15))));
+  bindOptions(area, (el) => Number(el.dataset.v) === ans, `📈 Seguía el ${ans}`, 160);
+  startTimer(Math.max(baseTime() + 2.5, 5.5));
+}
+function gamePercent() {
+  // Porcentaje rápido: precios, descuentos y propinas de la vida real.
+  // Los números se eligen para que el resultado sea entero siempre.
+  const pct = pick(S.level >= 6 ? [10, 15, 20, 25, 30, 40, 50, 75]
+                                : [10, 20, 25, 50]);
+  const base = pick([40, 60, 80, 100, 120, 200, 240, 300, 400, 500, 600, 800, 1000]);
+  const part = base * pct / 100;
+  const discount = Math.random() < 0.5;
+  const ans = discount ? base - part : part;
+  const area = setCard("🏷️ PORCENTAJE RÁPIDO",
+    discount ? `Algo de $${base} con ${pct}% de descuento… ¿cuánto pagas?`
+             : `¿Cuánto es el ${pct}% de ${base}?`,
+    discount ? "Descuento aplicado, sin calculadora 🧮" : "Como propina o descuento, sin calculadora 🧮");
+  const wrong = new Set();
+  [part, base - part, ans + base * 0.1, ans - base * 0.1, ans + 10, ans - 10,
+   ans + base * 0.05, ans - base * 0.05, ans + 20, ans - 20]
+    .forEach(w => { if (w !== ans && w > 0 && Number.isInteger(w)) wrong.add(w); });
+  const opts = shuffle([ans, ...shuffle([...wrong]).slice(0, 3)]);
+  area.innerHTML = `<div class="big-emoji">💸</div>` + optGrid(opts, (o) => "$" + o);
+  bindOptions(area, (el) => Number(el.dataset.v) === ans, `🏷️ Era $${ans}`, 160);
+  startTimer(Math.max(baseTime() + 2.5, 5.5));
+}
+
 function bindOptions(area, isRight, failMsg, points = 110) {
   const btns = [...area.querySelectorAll(".opt")];
   btns.forEach(btn => {
@@ -1633,6 +1689,7 @@ function showGameOverOverlay() {
   $("startBtn").textContent = "🔁 Otra vez";
   $("startBtn").disabled = access === "choose";
   $("hardcoreBtn").disabled = access === "choose";
+  $("shareBtn").classList.toggle("hidden", !(S.score > 0));
   $("overlay").classList.remove("hidden");
 }
 function gameOver() {
@@ -1713,9 +1770,27 @@ $("resumeBtn").addEventListener("click", () => setPaused(false));
 $("startBtn").addEventListener("click", () =>
   startGame($("startBtn").textContent.includes("Otra vez") ? S.mode : "normal")); // ▶ Jugar = normal, 3 corazones
 $("hardcoreBtn").addEventListener("click", () => startGame("hardcore"));
+$("shareBtn").addEventListener("click", async (e) => {
+  e.currentTarget.blur(); // Enter/Espacio después no debe reactivarlo
+  const hardcore = S.mode === "hardcore";
+  const text = `🔥 Hice ${S.score} puntos en Racha Infinita${hardcore ? " 💀 Hardcore" : ""}` +
+    ` · racha de 🔥${S.bestStreakRun} · nivel ${S.level}. ¿Me superas?`;
+  const url = "https://racha.soymr.fun/";
+  try {
+    if (navigator.share) { await navigator.share({ title: "Racha Infinita", text, url }); return; }
+    throw new Error("sin Web Share");
+  } catch (err) {
+    if (err && err.name === "AbortError") return; // el jugador canceló compartir
+    try {
+      await navigator.clipboard.writeText(text + " " + url);
+      toast("📋 ¡Marca copiada! Pégala donde quieras");
+    } catch { toast("📤 " + text + " " + url); }
+  }
+});
 document.addEventListener("keydown", (e) => {
   if (isTyping(e)) return; // escribir tu nombre no debe arrancar el juego ni pausar
-  if (!S.playing && access !== "choose" && (e.code === "Space" || e.code === "Enter") &&
+  const onButton = !!(e.target && e.target.closest && e.target.closest("button"));
+  if (!S.playing && !onButton && access !== "choose" && (e.code === "Space" || e.code === "Enter") &&
       !$("overlay").classList.contains("hidden")) { e.preventDefault(); startGame($("startBtn").textContent.includes("Otra vez") ? S.mode : "normal"); }
   if (e.key.toLowerCase() === "p") { setPaused(!S.paused); return; }
   if (S.paused) return;
@@ -4556,7 +4631,7 @@ const MANUAL_GENERAL = [
     controls:"🔒 Las ventajas se desbloquean al llegar al nivel 5 de la partida. Se tocan con el dedo o clic, durante un reto activo y si tienes monedas suficientes." },
   { icon:"👤", name:"Tu cuenta y el top global", how:"Con Google o como invitado con nombre, tu cuenta se registra en la nube en cuanto entras (aunque aún no juegues) y tu progreso (récord, racha, nivel, partidas, monedas e historial) se guarda separado por usuario, en este navegador y en la nube.",
     win:"En cuanto sumas tus primeros puntos apareces en el 🌎 Top global (selector «🌎 General | 💀 Hardcore» para ver cada tabla) y tu marca se actualiza en vivo al seguir sumando; manda quien tenga más puntos: cada fila muestra el banner del jugador, su foto y nombre y sus puntos; si ese jugador está activo ahora verás solo un punto verde chico junto a su nombre (pulsante si está jugando). Si se va la conexión, tu marca queda guardada en este dispositivo y se reintenta subir sola al volver internet, recargar o abrir el Top. Toca un jugador (en PC también con clic derecho) para ver su perfil completo (récord, racha, nivel, partidas, monedas, última vez y sus comentarios) y ciérralo con la ✕ o tocando su fila otra vez.",
-    controls:"Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso." },
+    controls:"Al terminar una partida, «📤 Compartir mi marca» en Inicio comparte o copia tu puntuación para retar a quien quieras. Si cambias de cuenta, cada quien ve solo su propio progreso. En 👤 Perfil puedes cambiar tu nombre visible, subir foto o GIF (animado hasta 250 KB) y tu 🖼️ banner (imagen o GIF animado hasta 300 KB, ajustable arrastrando y con zoom); el banner se ve de fondo en tu fila del top, en tu perfil y en tu tarjeta, sin afectar tu progreso." },
   { icon:"💬", name:"Comentarios", how:"Cada jugador tiene sus comentarios dentro de su perfil en el 🌎 Top global (toca su fila; en PC también con clic derecho): se actualizan en vivo y cada comentario muestra la foto y el nombre de quien lo escribió.",
     win:"Comenta en el perfil de ese jugador con Google o como invitado con nombre (máx. 280 caracteres): Enter envía y Shift+Enter hace salto de línea. Verás «⏳ Guardado, subiendo…» y luego «✅ Publicado»; si falla la conexión, el texto queda guardado en este dispositivo y se reintenta solo sin duplicarse. Borra tu propio comentario con 🗑️ cuando quieras.",
     controls:"Solo comentarios: escribe en la caja del perfil y toca «Comentar» o pulsa Enter. Borra tu propio comentario con 🗑️." },
@@ -4597,7 +4672,9 @@ const MANUAL_GAMES = [
   { id:"gridmemory", icon:"🗺️", name:"Posiciones", how:"Memoriza qué casillas se iluminan y en qué orden. Después tócalas en el mismo orden.", win:"Ganas al repetir todas las posiciones. Pierdes si tocas una que no sigue.", controls:"Dedo o clic en la cuadrícula.", level:"Nivel 3+" },
   { id:"anagram", icon:"🔀", name:"Anagrama", how:"Ordena las letras revueltas para formar la palabra (el emoji te ayuda), tocándolas en orden.", win:"Ganas al formar la palabra. Pierdes si tocas una letra que no sigue.", controls:"Dedo/clic en las letras, o teclea la letra en PC.", level:"Nivel 3+" },
   { id:"compare", icon:"⚖️", name:"¿Cuál es mayor?", how:"Calcula las dos expresiones y elige la que dé el resultado mayor. No te fíes de la primera impresión.", win:"Ganas eligiendo la mayor. Pierdes con la menor.", controls:"Toca la opción o pulsa 1–2.", level:"Nivel 4+" },
-  { id:"logic", icon:"🧠", name:"Lógica", how:"Dos afirmaciones unidas por Y u O. Con Y ambas deben ser verdad; con O basta que una lo sea. Decide si el conjunto es verdadero o falso.", win:"Ganas si aciertas. Pierdes si eliges lo contrario.", controls:"Toca Verdadero/Falso o pulsa 1–2.", level:"Nivel 4+" }
+  { id:"logic", icon:"🧠", name:"Lógica", how:"Dos afirmaciones unidas por Y u O. Con Y ambas deben ser verdad; con O basta que una lo sea. Decide si el conjunto es verdadero o falso.", win:"Ganas si aciertas. Pierdes si eliges lo contrario.", controls:"Toca Verdadero/Falso o pulsa 1–2.", level:"Nivel 4+" },
+  { id:"sequence", icon:"📈", name:"¿Qué sigue?", how:"Cuatro números siguen un patrón (suma fija, multiplicación, saltos que crecen o alternancia +/− en niveles altos). Elige el quinto número.", win:"Ganas con el número que completa el patrón. Pierdes con otro.", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 3+" },
+  { id:"percent", icon:"🏷️", name:"Porcentaje rápido", how:"Calcula un porcentaje o cuánto pagas con descuento, como en una tienda. Sin calculadora.", win:"Ganas con la cantidad exacta. Pierdes si eliges el descuento en vez del precio final (o al revés).", controls:"Toca la opción o pulsa 1–4.", level:"Nivel 4+" }
 ];
 const normalizeText = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 function manualCard(item) {
